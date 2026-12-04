@@ -19,7 +19,23 @@ const badgeStyles = {
   submitted: "bg-violet-50 text-violet-700",
   completed: "bg-sky-50 text-sky-700",
   cancelled: "bg-slate-100 text-slate-600",
+  expired: "bg-slate-100 text-slate-600",
 };
+
+function formatDeadline(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function isExpired(task) {
+  return task.status === "open" && Boolean(task.deadline) && new Date(task.deadline) < new Date();
+}
+
+function effectiveStatus(task) {
+  return isExpired(task) ? "expired" : task.status;
+}
 
 function Field({ label, children }) {
   return (
@@ -92,8 +108,8 @@ function TaskCard({ task, actions = [], onReview }) {
             {task.description}
           </p>
         </div>
-        <span className={"shrink-0 rounded-full px-2.5 py-1 text-xs font-bold capitalize " + badgeStyles[task.status]}>
-          {task.status}
+        <span className={"shrink-0 rounded-full px-2.5 py-1 text-xs font-bold capitalize " + badgeStyles[effectiveStatus(task)]}>
+          {effectiveStatus(task)}
         </span>
       </div>
 
@@ -103,6 +119,13 @@ function TaskCard({ task, actions = [], onReview }) {
         <PersonLink person={task.createdBy} label="Posted by" showRating />
         <PersonLink person={task.assignedTo} label="Assigned to" />
       </div>
+
+      {task.deadline && (
+        <div className="mt-2 text-xs text-slate-500">
+          Deadline: <b className="text-slate-800">{formatDeadline(task.deadline)}</b>
+          {isExpired(task) && <span className="ml-2 font-semibold text-red-700"> — expired</span>}
+        </div>
+      )}
 
       <div className="mt-5 flex items-center justify-between">
         <span className="font-[Manrope] text-xl font-extrabold text-indigo-600">
@@ -237,6 +260,10 @@ function Dashboard() {
 
   const [browseRefresh, setBrowseRefresh] = useState(0);
   const [listsRefresh, setListsRefresh] = useState(0);
+  const [editingTaskId, setEditingTaskId] = useState(null);
+  const [editForm, setEditForm] = useState({ title: "", description: "", reward: "" });
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -319,6 +346,47 @@ function Dashboard() {
     });
     setMessage("Review submitted. Thanks for the feedback!");
     setListsRefresh((count) => count + 1);
+  }
+
+  function startEdit(task) {
+    setEditError("");
+    setEditForm({
+      title: task.title,
+      description: task.description,
+      reward: String(task.reward)
+    });
+    setEditingTaskId(task._id);
+  }
+
+  function cancelEdit() {
+    setEditingTaskId(null);
+    setEditForm({ title: "", description: "", reward: "" });
+    setEditError("");
+  }
+
+  async function saveEdit(event) {
+    event.preventDefault();
+    setEditError("");
+    setEditSaving(true);
+    try {
+      const updates = {};
+      if (editForm.title.trim()) updates.title = editForm.title.trim();
+      if (editForm.description.trim()) updates.description = editForm.description.trim();
+      if (editForm.reward.trim()) updates.reward = Number(editForm.reward);
+
+      await api("/tasks/" + editingTaskId, {
+        method: "PATCH",
+        token,
+        body: JSON.stringify(updates)
+      });
+      setMessage("Task updated.");
+      cancelEdit();
+      refreshAll();
+    } catch (requestError) {
+      setEditError(requestError.message);
+    } finally {
+      setEditSaving(false);
+    }
   }
 
   async function createTask(event) {
@@ -445,7 +513,26 @@ function Dashboard() {
 
         {tab === "posted" && (
           <section className="mt-7">
-            <TaskGrid loading={listsLoading} tasks={posted} emptyMessage="You have not posted a task yet." actions={[{ label: "Cancel task", status: "open", run: (id) => updateTask(id, "cancel", "Task cancelled.") }, { label: "Confirm completion", status: "submitted", run: (id) => updateTask(id, "confirm", "Task confirmed — it is now completed.") }]} onReview={submitReview} />
+            <TaskGrid loading={listsLoading} tasks={posted} emptyMessage="You have not posted a task yet." actions={[
+              { label: "Edit task", status: "open", run: (id) => startEdit(posted.find((task) => task._id === id)) },
+              { label: "Cancel task", status: "open", run: (id) => updateTask(id, "cancel", "Task cancelled.") },
+              { label: "Confirm completion", status: "submitted", run: (id) => updateTask(id, "confirm", "Task confirmed — it is now completed.") }
+            ]} onReview={submitReview} />
+            {editingTaskId && (
+              <div className="mt-6 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+                <h2 className="font-[Manrope] text-xl font-extrabold">Edit task</h2>
+                {editError && <p role="alert" className="mt-3 text-xs text-red-700">{editError}</p>}
+                <form onSubmit={saveEdit} className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <Field label="Task title"><input required minLength="2" value={editForm.title} onChange={(event) => setEditForm({ ...editForm, title: event.target.value })} className="input" /></Field>
+                  <Field label="Reward (₹)"><input required type="number" min="10" value={editForm.reward} onChange={(event) => setEditForm({ ...editForm, reward: event.target.value })} className="input" /></Field>
+                  <label className="block text-sm font-semibold sm:col-span-2">Description<textarea required minLength="10" maxLength="200" rows="4" value={editForm.description} onChange={(event) => setEditForm({ ...editForm, description: event.target.value })} className="input mt-1.5" /></label>
+                  <div className="sm:col-span-2 flex gap-3">
+                    <button disabled={editSaving} className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white hover:bg-indigo-700 disabled:opacity-60">{editSaving ? "Saving…" : "Save changes"}</button>
+                    <button type="button" onClick={cancelEdit} className="rounded-lg border border-slate-200 bg-white px-5 py-3 font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
+                  </div>
+                </form>
+              </div>
+            )}
           </section>
         )}
 

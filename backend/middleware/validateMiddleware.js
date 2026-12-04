@@ -3,7 +3,7 @@ const validate = (schemas) => {
 
         // Validate request body
         if (schemas.body) {
-            const result = schemas.body.safeParse(req.body);
+            const result = schemas.body.safeParse(req.body ?? {});
 
             if (!result.success) {
                 return res.status(400).json({

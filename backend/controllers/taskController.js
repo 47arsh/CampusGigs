@@ -67,6 +67,15 @@ const getTasks = async (req, res, next) => {
             status
         };
 
+        // Expired-but-open tasks remain open (no background job flips them),
+        // but they are excluded from the default open-task browse at query time.
+        // A task is expired only when it has a deadline in the past; tasks
+        // without a deadline or with a future deadline stay visible.
+        if (status === "open") {
+            const now = new Date();
+            filter.deadline = mongoose.trusted({ $not: { $lt: now } });
+        }
+
         if (minReward !== undefined || maxReward !== undefined) {
             const rewardFilter = {};
 
@@ -258,10 +267,74 @@ const confirmTask = async (req, res, next) => {
     }
 }
 
+const editTask = async (req, res , next) => {
+    try {
+        const taskId = req.params.id;
+        const userId = req.user.userId;
+        const { title, description, reward } = req.body;
+
+        const updates = {};
+        if (title !== undefined) updates.title = title;
+        if (description !== undefined) updates.description = description;
+        if (reward !== undefined) updates.reward = reward;
+
+        // Edits are only allowed by the poster while the task is still open.
+        const updatedTask = await Task.findOneAndUpdate(
+            {
+                _id: taskId,
+                createdBy: userId,
+                status: "open"
+            },
+            updates,
+            {
+                returnDocument: "after",
+                runValidators: true
+            }
+        );
+
+        if (updatedTask) {
+            return res.status(200).json({
+                message: "Task updated successfully",
+                task: updatedTask
+            });
+        }
+
+        const task = await Task.findById(taskId).select("createdBy status");
+
+        if (!task) {
+            return res.status(404).json({
+                message: "Task not found"
+            });
+        }
+
+        if (userId !== task.createdBy.toString()) {
+            return res.status(403).json({
+                message: "You are not authorized to edit this task"
+            });
+        }
+
+        return res.status(400).json({
+            message: "Only open tasks can be edited"
+        });
+
+    } catch (error) {
+        next(error);
+    }
+};
+
 const cancelTask = async(req,res , next) => {
     try{
         const taskId = req.params.id;
         const userId = req.user.userId;
+        const { reason } = req.body;
+
+        const updates = {
+            status: "cancelled"
+        };
+
+        if (reason !== undefined) {
+            updates.cancelReason = reason;
+        }
 
         // Atomic guard: only the poster can cancel, and only an open task.
         const cancelledTask = await Task.findOneAndUpdate(
@@ -270,9 +343,7 @@ const cancelTask = async(req,res , next) => {
                 createdBy: userId,
                 status: "open"
             },
-            {
-                status: "cancelled"
-            },
+            updates,
             {
                 returnDocument: "after"
             }
@@ -403,6 +474,7 @@ export {
     createTask,
     getTasks,
     getTaskById,
+    editTask,
     acceptTask,
     submitTask,
     confirmTask,

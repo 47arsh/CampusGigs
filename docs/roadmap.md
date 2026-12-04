@@ -5,7 +5,7 @@ where relevant), commit, then stop for review. Schema changes are additive
 only — no migrations or data rewrites. New dependencies require a stated
 reason; the phases below need none.
 
-Status: Phase 3 complete. Phase 4 next.
+Status: Phase 4 complete. Phase 5 next.
 
 ## Phase 1 — Public profiles (complete)
 
