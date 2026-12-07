@@ -48,6 +48,16 @@ const taskSchema = new mongoose.Schema({
 
     submittedAt: {
         type: Date
+    },
+
+    deadline: {
+        type: Date
+    },
+
+    cancelReason: {
+        type: String,
+        trim: true,
+        maxlength: 200
     }
 }, {
     timestamps: true
@@ -55,6 +65,7 @@ const taskSchema = new mongoose.Schema({
 
 // Supports the public listing and the per-user dashboards without collection scans.
 taskSchema.index({ status: 1, createdAt: -1 });
+taskSchema.index({ status: 1, deadline: 1 });
 taskSchema.index({ createdBy: 1, createdAt: -1 });
 taskSchema.index({ assignedTo: 1, createdAt: -1 });
 

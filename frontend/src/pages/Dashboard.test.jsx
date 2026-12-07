@@ -57,6 +57,41 @@ const submittedTask = {
   assignedTo: { _id: "worker-1", name: "Phase B" },
 };
 
+const openPostedTask = {
+  _id: "e1",
+  title: "Editable open task",
+  description: "An open task that can still be edited.",
+  status: "open",
+  reward: 50,
+  pickupLocation: "Library",
+  dropLocation: "Hostel",
+  createdBy: { _id: "creator-1", name: "Phase A", ratingSum: 8, ratingCount: 2 },
+};
+
+const acceptedPostedTask = {
+  _id: "c1",
+  title: "Cancelable accepted task",
+  description: "An accepted task the poster may cancel.",
+  status: "accepted",
+  reward: 50,
+  pickupLocation: "Library",
+  dropLocation: "Hostel",
+  createdBy: { _id: "creator-1", name: "Phase A", ratingSum: 8, ratingCount: 2 },
+  assignedTo: { _id: "worker-1", name: "Phase B" },
+};
+
+const expiredTask = {
+  _id: "x1",
+  title: "Expired open task",
+  description: "An open task whose deadline has passed.",
+  status: "open",
+  reward: 50,
+  pickupLocation: "Library",
+  dropLocation: "Hostel",
+  deadline: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+  createdBy: { _id: "creator-1", name: "Phase A", ratingSum: 8, ratingCount: 2 },
+};
+
 describe("Dashboard", () => {
   let container;
   let root;
@@ -183,5 +218,84 @@ describe("Dashboard", () => {
       "/tasks/s1/confirm",
       expect.objectContaining({ method: "PATCH" }),
     );
+  });
+
+  it("edits an open task from my posted", async () => {
+    postedTasks = [openPostedTask];
+    await renderDashboard();
+    await act(async () => {});
+
+    await clickButton("My posted");
+    await clickButton("Edit task");
+
+    const form = container.querySelector("article form");
+    expect(form).toBeTruthy();
+
+    const titleInput = form.querySelector("input");
+    const setValue = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value",
+    ).set;
+    await act(async () => {
+      setValue.call(titleInput, "Renamed open task");
+      titleInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    expect(api).toHaveBeenCalledWith(
+      "/tasks/e1",
+      expect.objectContaining({
+        method: "PATCH",
+        body: expect.stringContaining("Renamed open task"),
+      }),
+    );
+  });
+
+  it("cancels an accepted task with a reason", async () => {
+    postedTasks = [acceptedPostedTask];
+    await renderDashboard();
+    await act(async () => {});
+
+    await clickButton("My posted");
+    await clickButton("Cancel task");
+
+    const form = container.querySelector("article form");
+    expect(form).toBeTruthy();
+
+    const reasonInput = form.querySelector("input");
+    const setValue = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value",
+    ).set;
+    await act(async () => {
+      setValue.call(reasonInput, "Found another helper");
+      reasonInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    expect(api).toHaveBeenCalledWith(
+      "/tasks/c1/cancel",
+      expect.objectContaining({
+        method: "PATCH",
+        body: expect.stringContaining("Found another helper"),
+      }),
+    );
+  });
+
+  it("marks over-deadline open tasks as expired", async () => {
+    postedTasks = [expiredTask];
+    await renderDashboard();
+    await act(async () => {});
+
+    await clickButton("My posted");
+
+    expect(container.textContent).toContain("expired");
+    expect(container.textContent).toContain("Deadline:");
   });
 });

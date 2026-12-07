@@ -33,7 +33,8 @@ const createTask = async (req, res , next) => {
             description,
             reward,
             pickupLocation,
-            dropLocation
+            dropLocation,
+            deadline
         } = req.body;
 
         const newTask = await Task.create({
@@ -42,6 +43,7 @@ const createTask = async (req, res , next) => {
             reward,
             pickupLocation,
             dropLocation,
+            deadline,
             createdBy: req.user.userId
         });
 
@@ -50,6 +52,61 @@ const createTask = async (req, res , next) => {
             task: newTask
         });
 
+    } catch (error) {
+        next(error);
+    }
+};
+
+const updateTask = async (req, res, next) => {
+    try {
+        const taskId = req.params.id;
+        const userId = req.user.userId;
+
+        const changes = {};
+        for (const field of ["title", "description", "reward"]) {
+            if (req.body[field] !== undefined) {
+                changes[field] = req.body[field];
+            }
+        }
+
+        const updatedTask = await Task.findOneAndUpdate(
+            {
+                _id: taskId,
+                createdBy: userId,
+                status: "open"
+            },
+            {
+                $set: changes
+            },
+            {
+                returnDocument: "after"
+            }
+        );
+
+        if (updatedTask) {
+            return res.status(200).json({
+                message: "Task updated successfully",
+                task: updatedTask
+            });
+        }
+
+        const task = await Task.findById(taskId).select("createdBy status");
+
+        if (!task) {
+            return res.status(404).json({
+                message: "Task not found"
+            });
+        }
+
+        if (task.createdBy.toString() !== userId) {
+            return res.status(403).json({
+                message: "You are not authorized to edit this task"
+            });
+        }
+
+        return res.status(400).json({
+            message: "Only open tasks can be edited"
+        });
     } catch (error) {
         next(error);
     }
@@ -66,6 +123,14 @@ const getTasks = async (req, res, next) => {
         const filter = {
             status
         };
+
+        // Expired open tasks stay readable from my-lists but drop out of browse.
+        if (status === "open") {
+            filter.$or = mongoose.trusted([
+                { deadline: null },
+                { deadline: mongoose.trusted({ $gt: new Date() }) }
+            ]);
+        }
 
         if (minReward !== undefined || maxReward !== undefined) {
             const rewardFilter = {};
@@ -262,16 +327,18 @@ const cancelTask = async(req,res , next) => {
     try{
         const taskId = req.params.id;
         const userId = req.user.userId;
+        const reason = req.body?.reason;
 
-        // Atomic guard: only the poster can cancel, and only an open task.
+        // Atomic guard: the poster can cancel a task until work is submitted.
         const cancelledTask = await Task.findOneAndUpdate(
             {
                 _id: taskId,
                 createdBy: userId,
-                status: "open"
+                status: mongoose.trusted({ $in: ["open", "accepted"] })
             },
             {
-                status: "cancelled"
+                status: "cancelled",
+                ...(reason ? { cancelReason: reason } : {})
             },
             {
                 returnDocument: "after"
@@ -279,6 +346,16 @@ const cancelTask = async(req,res , next) => {
         );
 
         if (cancelledTask) {
+            if (cancelledTask.assignedTo) {
+                await createAndEmitNotification({
+                    recipient: cancelledTask.assignedTo,
+                    type: "task_cancelled",
+                    message: `The poster cancelled the task "${cancelledTask.title}"${reason ? ` — reason: ${reason}` : "."}`,
+                    task: cancelledTask._id,
+                    io: req.app.get("io")
+                });
+            }
+
             return res.status(200).json({
                 message: "Task cancelled successfully",
                 task: cancelledTask
@@ -311,11 +388,6 @@ const cancelTask = async(req,res , next) => {
         if(task.status === "submitted"){
             return res.status(400).json({
                 message: "Submitted tasks cannot be cancelled"
-            });
-        }
-        if(task.status === "accepted"){
-            return res.status(400).json({
-                message: "Accepted tasks cannot be cancelled"
             });
         }
 
@@ -401,6 +473,7 @@ const getMyAcceptedTasks = async (req,res , next) => {
 
 export {
     createTask,
+    updateTask,
     getTasks,
     getTaskById,
     acceptTask,

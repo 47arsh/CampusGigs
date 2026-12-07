@@ -159,10 +159,29 @@ async function main() {
             reward: 150,
             pickupLocation: "Campus Post Office",
             dropLocation: "Hostel Block C",
+            deadline: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
         }),
     });
-    check("account A creates a task", createTask.status === 201, `status ${createTask.status}`);
+    check(
+        "account A creates a task with an optional deadline",
+        createTask.status === 201 && Boolean(createTask.body?.task?.deadline),
+        `status ${createTask.status}`,
+    );
     const taskId = createTask.body?.task?._id;
+
+    const editOpen = await request(`/api/tasks/${taskId}`, {
+        method: "PATCH",
+        token: tokenA,
+        body: json({ title: `E2E staging task ${RUN_ID} edited`, reward: 175 }),
+    });
+    check(
+        "account A edits their open task",
+        editOpen.status === 200 && editOpen.body?.task?.title.endsWith("edited") && editOpen.body.task.reward === 175,
+        `status ${editOpen.status}`,
+    );
+
+    const editEmpty = await request(`/api/tasks/${taskId}`, { method: "PATCH", token: tokenA, body: json({}) });
+    check("editing with no fields is rejected", editEmpty.status === 400, `status ${editEmpty.status}`);
 
     // 5–6. Connect A's socket, then log in as B and accept.
     const socketA = await connectSocket(tokenA);
@@ -187,6 +206,20 @@ async function main() {
 
     const accept = await request(`/api/tasks/${taskId}/accept`, { method: "PATCH", token: tokenB });
     check("account B accepts the task", accept.status === 200 && accept.body?.task?.status === "accepted", `status ${accept.status}`);
+
+    const lateEdit = await request(`/api/tasks/${taskId}`, {
+        method: "PATCH",
+        token: tokenA,
+        body: json({ title: `E2E late edit ${RUN_ID}` }),
+    });
+    check("an accepted task can no longer be edited", lateEdit.status === 400, `status ${lateEdit.status}`);
+
+    const foreignEdit = await request(`/api/tasks/${taskId}`, {
+        method: "PATCH",
+        token: tokenB,
+        body: json({ title: `E2E hijack ${RUN_ID}` }),
+    });
+    check("only the poster can edit a task", foreignEdit.status >= 400 && foreignEdit.status < 500, `status ${foreignEdit.status}`);
 
     // 7. A receives the acceptance notification in realtime.
     const acceptedEvent = await waitForEvent(socketA.events, (event) => event.type === "task_accepted");
@@ -231,12 +264,51 @@ async function main() {
     const repeatConfirm = await request(`/api/tasks/${taskId}/confirm`, { method: "PATCH", token: tokenA });
     check("confirming twice is rejected", repeatConfirm.status >= 400 && repeatConfirm.status < 500, `status ${repeatConfirm.status}`);
 
+    // 10b. Cancelling an accepted task records a reason for the helper.
+    const cancelCreate = await request("/api/tasks", {
+        method: "POST",
+        token: tokenA,
+        body: json({
+            title: `E2E cancel task ${RUN_ID}`,
+            description: "This task exists to verify cancellation with a reason.",
+            reward: 120,
+            pickupLocation: "Library Front Desk",
+            dropLocation: "Hostel Block A",
+        }),
+    });
+    const cancelTaskId = cancelCreate.body?.task?._id;
+    const cancelAccept = await request(`/api/tasks/${cancelTaskId}/accept`, { method: "PATCH", token: tokenB });
+    check(
+        "account B accepts the task that will be cancelled",
+        cancelAccept.status === 200 && cancelAccept.body?.task?.status === "accepted",
+        `status ${cancelAccept.status}`,
+    );
+
+    const cancelWithReason = await request(`/api/tasks/${cancelTaskId}/cancel`, {
+        method: "PATCH",
+        token: tokenA,
+        body: json({ reason: "Found another helper nearby" }),
+    });
+    check(
+        "account A cancels the accepted task with a reason",
+        cancelWithReason.status === 200 &&
+            cancelWithReason.body?.task?.status === "cancelled" &&
+            cancelWithReason.body.task.cancelReason === "Found another helper nearby",
+        `status ${cancelWithReason.status}`,
+    );
+
     const workerNotifications = await request("/api/notifications", { token: tokenB });
     check(
-        "account B is told the poster confirmed the task",
+        "account B is told the poster confirmed one task and cancelled another",
         workerNotifications.status === 200 &&
             workerNotifications.body?.notifications?.some(
                 (notification) => notification.type === "task_completed" && notification.task === taskId,
+            ) &&
+            workerNotifications.body.notifications.some(
+                (notification) =>
+                    notification.type === "task_cancelled" &&
+                    notification.task === cancelTaskId &&
+                    notification.message.includes("Found another helper nearby"),
             ),
         `status ${workerNotifications.status}`,
     );

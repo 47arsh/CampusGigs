@@ -1,8 +1,8 @@
 import express from "express";
-import {createTask , getTasks , getTaskById , acceptTask , submitTask , confirmTask , cancelTask , getMyPostedTasks , getMyAcceptedTasks} from "../controllers/taskController.js";
+import {createTask , updateTask , getTasks , getTaskById , acceptTask , submitTask , confirmTask , cancelTask , getMyPostedTasks , getMyAcceptedTasks} from "../controllers/taskController.js";
 import { createReview } from "../controllers/reviewController.js";
 import { authMiddleware } from "../middleware/authMiddleware.js";
-import createTaskSchema from "../validators/taskValidator.js";
+import createTaskSchema, { updateTaskSchema, cancelTaskSchema } from "../validators/taskValidator.js";
 import validate from "../middleware/validateMiddleware.js";
 import taskIdSchema from "../validators/commonValidator.js";
 import taskQuerySchema from "../validators/taskQueryValidator.js";
@@ -37,8 +37,13 @@ router.post("/", authMiddleware, validate({
             params: taskIdSchema
         }), confirmTask)
         .patch("/:id/cancel", authMiddleware, validate({
-            params: taskIdSchema
+            params: taskIdSchema,
+            body: cancelTaskSchema
         }), cancelTask)
+        .patch("/:id", authMiddleware, validate({
+            params: taskIdSchema,
+            body: updateTaskSchema
+        }), updateTask)
 
 router.post("/:id/reviews", authMiddleware, validate({
         params: taskIdSchema,

@@ -150,6 +150,7 @@ The schemas declare these indexes:
 | Collection | Index |
 | --- | --- |
 | `tasks` | `{ status: 1, createdAt: -1 }` |
+| `tasks` | `{ status: 1, deadline: 1 }` |
 | `tasks` | `{ createdBy: 1, createdAt: -1 }` |
 | `tasks` | `{ assignedTo: 1, createdAt: -1 }` |
 | `notifications` | `{ recipient: 1 }` |
@@ -165,6 +166,7 @@ staging collection avoids a slow first boot:
 mongosh "$STAGING_MONGO_URI" --eval '
 const app = db.getSiblingDB("campusgigs_staging");
 app.tasks.createIndex({ status: 1, createdAt: -1 });
+app.tasks.createIndex({ status: 1, deadline: 1 });
 app.tasks.createIndex({ createdBy: 1, createdAt: -1 });
 app.tasks.createIndex({ assignedTo: 1, createdAt: -1 });
 app.notifications.createIndex({ recipient: 1 });
