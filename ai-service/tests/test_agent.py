@@ -297,3 +297,15 @@ def test_model_error_has_safe_response(endpoint):
     response = endpoint.send()
     assert response.status_code == 502
     assert "private detail" not in response.json()["detail"]
+
+
+@pytest.mark.parametrize(("model", "thinking"), [("gemini-3.6-flash", "low"), ("gemini-2.5-flash", None)])
+def test_model_configures_provider_timeout_and_thinking(monkeypatch, model, thinking):
+    constructor = Mock()
+    monkeypatch.setattr(agent_service, "ChatGoogleGenerativeAI", constructor)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("GEMINI_GENERATION_MODEL", model)
+    agent_service.build_model()
+    assert constructor.call_args.kwargs["timeout"] >= 10
+    assert constructor.call_args.kwargs["model"] == model
+    assert constructor.call_args.kwargs.get("thinking_level") == thinking

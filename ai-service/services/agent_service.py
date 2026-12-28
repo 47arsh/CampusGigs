@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import after_model
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 
@@ -12,6 +13,7 @@ from services.rag_service import RAGService
 
 
 MAX_TOOL_CALLS = 4
+GEMINI_REQUEST_TIMEOUT_SECONDS = 20
 STEP_LIMIT_REPLY = "I reached the limit for this request. Try asking for one action at a time."
 
 SYSTEM_PROMPT = """You are the CampusGigs assistant. You can find tasks, prepare editable drafts,
@@ -48,16 +50,22 @@ def build_model():
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY is required for the agent")
+    model_name = os.getenv("GEMINI_GENERATION_MODEL", "gemini-3.6-flash")
+    # Gemini 3's default thinking can consume the request deadline before tool selection.
+    thinking = {"thinking_level": "low"} if model_name.removeprefix("models/").startswith("gemini-3") else {}
     return ChatGoogleGenerativeAI(
-        model=os.getenv("GEMINI_GENERATION_MODEL", "gemini-3.6-flash"),
+        model=model_name,
         api_key=api_key,
         temperature=0,
-        timeout=8,
+        timeout=GEMINI_REQUEST_TIMEOUT_SECONDS,
         max_retries=1,  # The Gemini SDK counts the original attempt.
+        **thinking,
     )
 
 
-def run_agent(request: AgentRequest, rag: RAGService) -> AgentResponse:
+def run_agent(
+    request: AgentRequest, rag: RAGService, *, callbacks: list[BaseCallbackHandler] | None = None
+) -> AgentResponse:
     local_now = datetime.now(ZoneInfo(request.timezone))
     agent = create_agent(
         model=build_model(),
@@ -72,7 +80,7 @@ def run_agent(request: AgentRequest, rag: RAGService) -> AgentResponse:
         (HumanMessage if item.role == "user" else AIMessage)(content=item.content)
         for item in request.history
     ]
-    result = agent.invoke({"messages": messages}, config={"recursion_limit": 20})
+    result = agent.invoke({"messages": messages}, config={"recursion_limit": 20, "callbacks": callbacks})
     reply = result["messages"][-1].text.strip()
     response = AgentResponse(reply=reply or "How can I help with CampusGigs?")
     for message in result["messages"][len(messages):]:
