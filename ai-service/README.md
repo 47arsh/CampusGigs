@@ -1,6 +1,6 @@
 # CampusGigs AI Service
 
-The CampusGigs AI service is a focused FastAPI RAG layer for answering questions about CampusGigs task policies, marketplace guidelines, and safety rules. It is separate from the Express/MongoDB application because Python provides the LangChain, Gemini, and Chroma integration, while Express remains the browser-facing API.
+The CampusGigs AI service runs the existing policy Q&A and a tool-calling assistant for finding tasks, preparing drafts, and looking up campus policies. Python provides the LangChain, Gemini, and Chroma integration, while Express remains the browser-facing API.
 
 ## Request flow
 
@@ -31,8 +31,8 @@ The current knowledge base contains five documents and 21 indexed chunks. `chrom
 From `ai-service/`:
 
 1. Create and activate a virtual environment (Python 3.10).
-2. Install pinned packages: `python -m pip install -r requirements-dev.txt` (`requirements-dev.txt` includes the runtime pins plus pytest and httpx).
-3. Copy `.env.example` to `.env` and set `GEMINI_API_KEY` and `AI_SERVICE_TOKEN`. Keep `GEMINI_EMBEDDING_MODEL=gemini-embedding-2-preview`. Leave `APP_ENV=development` locally.
+2. Install pinned packages with `python -m pip install -r requirements-dev.txt`.
+3. Copy `.env.example` to `.env` and set `GEMINI_API_KEY`, `AI_SERVICE_TOKEN`, and `BACKEND_API_URL`. Keep `GEMINI_EMBEDDING_MODEL=gemini-embedding-2-preview` and use `APP_ENV=development` locally.
 4. Create or update the local vector store: `python rag/ingest.py`.
 5. Start FastAPI: `python -m uvicorn main:app --reload --port 8000`.
 
@@ -44,6 +44,8 @@ The Express backend needs `AI_SERVICE_URL` pointing at this service, for example
 
 The retriever, embeddings client, and vector store are created lazily on the first question, so the process can start and serve `/health` without a Gemini key or an ingested Chroma store.
 
+`POST /agent` always requires the shared token. It returns `503` when `AI_SERVICE_TOKEN` is unset and `401` when a configured token is missing from the request or does not match.
+
 ## Testing
 
 ```bash
@@ -51,6 +53,8 @@ The retriever, embeddings client, and vector store are created lazily on the fir
 ```
 
 Tests mock the generation layer and do not call Gemini, so they run without API credits. CI installs `requirements-dev.txt` and runs the same command on every push and pull request.
+
+The separate [manual Gemini evaluation](evals/README.md) exercises 30 versioned prompts against the configured model and reports measured tool-choice and field accuracy. Start with `python -m evals.run --list` to inspect the cases without spending quota.
 
 
 ## API
@@ -80,9 +84,28 @@ Response:
       ]
     }
 
+### `POST /agent`
+
+Send `X-Internal-Token` with the same token used by Express. Supply up to ten messages in chronological order, ending with a user message. Each `content` is limited to 2,000 characters. Use an IANA timezone such as `Asia/Kolkata` for relative deadlines.
+
+```json
+{
+  "history": [{"role": "user", "content": "Find tasks near the library under 100."}],
+  "timezone": "Asia/Kolkata"
+}
+```
+
+The response contains `reply`, `tasks`, `draft`, and `sources`. Search returns up to five open tasks from the public Express listing and includes `id`, `title`, `description`, `reward`, `pickupLocation`, `dropLocation`, and `deadline`. Drafts use the task creation fields and must be reviewed and posted by the user through Express. An omitted draft deadline is represented as `null` and should be left out when submitting the task. Campus document sources use the same fields as `/chat`.
+
+The agent allows four tool calls per request and caps each Gemini generation request at 20 seconds. It uses low thinking for Gemini 3 models to keep interactive tool calls responsive. It returns `429` when the AI provider or task search is rate-limited, `503` when task search is unavailable, `504` when task search times out, and `502` for other agent processing failures.
+
+When a tool batch produces only successful searches or drafts, FastAPI returns those results with a short built-in reply. This saves a second Gemini call and keeps listing text out of that follow-up.
+
 ## Deployment
 
 Deploy with `uvicorn main:app --host 0.0.0.0 --port $PORT`. Chroma data is not committed, so run `python rag/ingest.py` once in the target environment (or mount a persistent volume for `chroma_db/`) before serving questions. Set `GEMINI_API_KEY`, `AI_SERVICE_TOKEN`, and `APP_ENV=production` as platform variables, and configure the backend with the same token plus an `AI_SERVICE_URL` reachable from the API host. The backend also refuses to start in production if one of that pair is set without the other.
+
+Set `BACKEND_API_URL` to the Express origin reachable from FastAPI, such as `http://localhost:3000` for local development. The search tool appends `/api/tasks` and sends no user credentials.
 
 ## Git hygiene
 

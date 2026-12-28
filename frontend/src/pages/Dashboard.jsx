@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import AiAssistant from "../components/AiAssistant.jsx";
 import Navbar from "../components/Navbar.jsx";
 import { api } from "../lib/api.js";
+import { formatDeadline } from "../lib/formatTimestamp.js";
 import { useAuth } from "../context/AuthContext.jsx";
 
 const emptyTask = {
@@ -13,13 +14,6 @@ const emptyTask = {
   dropLocation: "",
   deadline: "",
 };
-
-const deadlineFormatter = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-
-const formatDeadline = (value) => deadlineFormatter.format(new Date(value));
 
 const badgeStyles = {
   open: "bg-emerald-50 text-emerald-700",
@@ -533,24 +527,28 @@ function Dashboard() {
     setListsRefresh((count) => count + 1);
   }
 
+  async function publishTask(task) {
+    setError("");
+    await api("/tasks", {
+      method: "POST",
+      token,
+      body: JSON.stringify(task),
+    });
+    refreshAll();
+  }
+
   async function createTask(event) {
     event.preventDefault();
     setSaving(true);
-    setError("");
     try {
-      await api("/tasks", {
-        method: "POST",
-        token,
-        body: JSON.stringify({
-          ...form,
-          reward: Number(form.reward),
-          deadline: form.deadline ? new Date(form.deadline).toISOString() : undefined,
-        }),
+      await publishTask({
+        ...form,
+        reward: Number(form.reward),
+        deadline: form.deadline ? new Date(form.deadline).toISOString() : undefined,
       });
       setForm(emptyTask);
       setMessage("Your task is live and ready for helpers.");
       setTab("posted");
-      refreshAll();
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -672,7 +670,9 @@ function Dashboard() {
           </section>
         )}
 
-        {tab === "assistant" && <AiAssistant />}
+        <div hidden={tab !== "assistant"}>
+          <AiAssistant key={token} onPostTask={publishTask} />
+        </div>
 
         {tab === "create" && (
           <section className="mt-7 max-w-2xl rounded-xl border border-slate-200 bg-white p-6 shadow-sm">

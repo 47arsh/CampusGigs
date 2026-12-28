@@ -92,4 +92,12 @@ describe("environment validation", () => {
         assert.equal(buildEnv({ ...base, TRUST_PROXY: "false" }).TRUST_PROXY, false);
         assert.equal(buildEnv({ ...base, TRUST_PROXY: "2" }).TRUST_PROXY, 2);
     });
+
+    it("defaults the agent quota to 20 and accepts a positive integer override", () => {
+        assert.equal(buildEnv(base).AI_AGENT_DAILY_LIMIT, 20);
+        assert.equal(buildEnv({ ...base, AI_AGENT_DAILY_LIMIT: "7" }).AI_AGENT_DAILY_LIMIT, 7);
+        for (const limit of ["0", "1.5", "unknown"]) {
+            assert.throws(() => buildEnv({ ...base, AI_AGENT_DAILY_LIMIT: limit }), /AI_AGENT_DAILY_LIMIT/);
+        }
+    });
 });

@@ -1,6 +1,11 @@
 import { z } from "zod";
 
 const taskQuerySchema = z.object({
+    search: z.string()
+        .trim()
+        .max(100, "Search must not exceed 100 characters")
+        .optional(),
+
     page: z.coerce
         .number()
         .int()
