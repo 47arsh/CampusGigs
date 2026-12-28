@@ -13,6 +13,7 @@ const envSchema = z.object({
     CORS_ORIGINS: z.string().trim().optional(),
     AI_SERVICE_URL: z.url("AI_SERVICE_URL must be a valid URL").optional(),
     AI_SERVICE_TOKEN: z.string().min(1, "AI_SERVICE_TOKEN cannot be empty").optional(),
+    AI_AGENT_DAILY_LIMIT: z.coerce.number().int().min(1).default(20),
     TRUST_PROXY: z
         .union([
             z.literal("true"),

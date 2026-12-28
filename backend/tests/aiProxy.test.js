@@ -1,5 +1,6 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import jwt from "jsonwebtoken";
@@ -24,8 +25,12 @@ describe("AI agent proxy", () => {
     let upstreamHandler;
     let helpers;
     let server;
-    let token;
+    let usage;
     let calls;
+    const userPrefix = randomBytes(6).toString("hex");
+
+    const newUserId = () => userPrefix + randomBytes(6).toString("hex");
+    const tokenFor = (userId = newUserId()) => jwt.sign({ userId }, process.env.JWT_SECRET);
 
     before(async () => {
         calls = [];
@@ -44,9 +49,12 @@ describe("AI agent proxy", () => {
         await once(upstream, "listening");
         process.env.AI_SERVICE_URL = `http://127.0.0.1:${upstream.address().port}`;
         process.env.AI_SERVICE_TOKEN = sharedToken;
+        process.env.AI_AGENT_DAILY_LIMIT = "3";
+        process.env.TRUST_PROXY = "1";
         helpers = await import("./helpers/testApp.js");
+        ({ default: usage } = await import("../models/AiAgentUsage.js"));
+        await helpers.connectTestDb("campusgigs_test_ai_proxy");
         server = await helpers.startTestServer();
-        token = jwt.sign({ userId: "a".repeat(24) }, process.env.JWT_SECRET);
     });
 
     after(async () => {
@@ -56,14 +64,29 @@ describe("AI agent proxy", () => {
             upstream.closeAllConnections();
             await once(upstream, "close");
         }
+        try {
+            if (usage?.db.readyState === 1) {
+                await usage.deleteMany({ _id: new RegExp(`^${userPrefix}`) });
+            }
+        } finally {
+            await helpers?.disconnectTestDb();
+        }
     });
 
-    const send = (payload = agentPayload, auth = token, path = "/api/ai/agent") =>
-        helpers.jsonRequest(server.baseUrl, path, {
+    const send = async (
+        payload = agentPayload,
+        auth = tokenFor(),
+        path = "/api/ai/agent",
+        ip = "192.0.2.10"
+    ) => {
+        const response = await helpers.request(server.baseUrl, path, {
             method: "POST",
             token: auth,
-            body: JSON.stringify(payload)
+            body: JSON.stringify(payload),
+            headers: { "X-Forwarded-For": ip }
         });
+        return { status: response.status, headers: response.headers, body: await response.json() };
+    };
 
     const reply = (res, status, data) => {
         res.writeHead(status, { "Content-Type": "application/json" });
@@ -95,12 +118,13 @@ describe("AI agent proxy", () => {
 
     it("forwards only sanitized history and timezone with the internal token", async () => {
         upstreamHandler = (_req, res) => reply(res, 200, { ...agentResponse, internal: true });
+        const token = tokenFor();
         const response = await send({
             ...agentPayload,
             token,
             userId: "private",
             history: agentPayload.history.map((message) => ({ ...message, private: "omit" }))
-        });
+        }, token);
 
         assert.equal(response.status, 200);
         assert.deepEqual(response.body, agentResponse);
@@ -156,11 +180,52 @@ describe("AI agent proxy", () => {
         const timeout = AbortSignal.timeout.bind(AbortSignal);
         const timer = t.mock.method(AbortSignal, "timeout", timeout);
         upstreamHandler = (_req, res) => reply(res, 200, { answer: "Policy answer" });
-        const response = await send({ message: "  What is the policy?  " }, token, "/api/ai/chat");
+        const response = await send({ message: "  What is the policy?  " }, tokenFor(), "/api/ai/chat");
         assert.equal(response.status, 200);
         assert.deepEqual(response.body, { answer: "Policy answer", sources: [] });
         assert.equal(calls.at(-1).url, "/chat");
         assert.deepEqual(calls.at(-1).body, { message: "What is the policy?" });
         assert.deepEqual(timer.mock.calls.map(({ arguments: args }) => args), [[20_000]]);
+    });
+
+    it("enforces the daily quota atomically per user and resets it at midnight UTC", async (t) => {
+        upstreamHandler = (_req, res) => reply(res, 200, agentResponse);
+        const initialCount = calls.length;
+        const tomorrow = new Date();
+        let now = tomorrow.setUTCHours(47, 59, 0, 0);
+        t.mock.method(Date, "now", () => now);
+        const userId = newUserId();
+        const alternateToken = tokenFor(userId.toUpperCase());
+        const token = tokenFor(userId);
+        const ask = (auth = token) => send(agentPayload, auth, "/api/ai/agent", "192.0.2.11");
+
+        const responses = await Promise.all([
+            ask(), ask(alternateToken), ask(), ask(alternateToken), ask(), ask()
+        ]);
+        assert.deepEqual(responses.map(({ status }) => status).sort(), [200, 200, 200, 429, 429, 429]);
+        assert.equal(calls.length - initialCount, 3);
+        for (const response of responses.filter(({ status }) => status === 429)) {
+            assert.match(response.body.message, /Daily AI agent limit/);
+            assert.equal(response.headers.get("retry-after"), "60");
+        }
+
+        assert.equal((await ask(tokenFor())).status, 200);
+        now += 60_000;
+        assert.equal((await ask()).status, 200);
+    });
+
+    it("applies the short IP limit to agent requests without using the chat allowance", async () => {
+        upstreamHandler = (req, res) => reply(res, 200,
+            req.url === "/agent" ? agentResponse : { answer: "Policy answer" });
+        const ip = "192.0.2.12";
+        for (let index = 0; index < 15; index += 1) {
+            assert.equal((await send(agentPayload, tokenFor(), "/api/ai/agent", ip)).status, 200);
+        }
+
+        const blocked = await send(agentPayload, tokenFor(), "/api/ai/agent", ip);
+        assert.equal(blocked.status, 429);
+        assert.match(blocked.body.message, /Too many AI requests/);
+        const chat = await send({ message: "What is the policy?" }, tokenFor(), "/api/ai/chat", ip);
+        assert.equal(chat.status, 200);
     });
 });

@@ -26,6 +26,7 @@ Copy `.env.example` to `.env` and set at least `MONGO_URI` and `JWT_SECRET`. Con
 | `CORS_ORIGINS` | no | Comma-separated origins, defaults to `http://localhost:5173` |
 | `AI_SERVICE_URL` | no | Base URL of the FastAPI AI service |
 | `AI_SERVICE_TOKEN` | no | Shared secret sent as `X-Internal-Token`; required in production whenever `AI_SERVICE_URL` is set |
+| `AI_AGENT_DAILY_LIMIT` | no | Valid agent requests per authenticated user per UTC day (default `20`) |
 | `TRUST_PROXY` | no | Trusted proxy hop count (`false` when directly exposed) |
 | `LOG_LEVEL` | no | `error` / `warn` / `info` / `debug` |
 | `TEST_MONGO_URI` | tests | Local MongoDB for the test suite |
@@ -57,6 +58,21 @@ All endpoints are prefixed with `/api`. JSON bodies are limited to 32 KB and val
 | `GET` | `/health` | – | Readiness probe |
 
 List responses keep the existing array fields and add a `pagination` object (`page`, `limit`, `total`, `totalPages`, `hasNextPage`, `hasPrevPage`).
+
+### Agent proxy
+
+Call `POST /api/ai/agent` with the user's bearer token, up to ten messages, and an IANA timezone.
+
+```json
+{
+  "history": [{"role": "user", "content": "Find library tasks under 100."}],
+  "timezone": "Asia/Kolkata"
+}
+```
+
+The proxy sends only `history`, `timezone`, and the configured service-to-service token to FastAPI. It returns `reply`, `tasks`, `draft`, and `sources`, with a 45-second upstream deadline. Configure matching values of `AI_SERVICE_TOKEN` in Express and FastAPI.
+
+The agent has its own per-IP allowance of 15 requests per minute per Express process. Valid requests admitted by that limiter count toward the daily user quota even if the AI service fails. MongoDB shares the daily quota across backend instances and expires old counters. Daily quota responses return `429` with `Retry-After` set to the time remaining until midnight UTC.
 
 ### Task lifecycle
 
