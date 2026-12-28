@@ -15,6 +15,7 @@ Browser ── HTTPS ──► Static frontend (dist/)
    │ REST + WebSocket    │ VITE_API_URL / VITE_SOCKET_URL
    ▼                     ▼
 Express API (public) ── internal HTTP + X-Internal-Token ──► FastAPI AI service
+Express API (public) ◄────── public GET /api/tasks ───────── FastAPI AI service
    │                                                            │
    ▼                                                            ▼
 MongoDB Atlas (staging db)                              chroma_db/ (persistent disk)
@@ -40,6 +41,7 @@ MongoDB Atlas (staging db)                              chroma_db/ (persistent d
 | `CORS_ORIGINS` | yes | `https://staging-app.example` (comma-separated, exact origins) |
 | `AI_SERVICE_URL` | yes | Internal URL of the AI service, e.g. `https://campusgigs-ai-staging.onrender.com` |
 | `AI_SERVICE_TOKEN` | yes | Shared secret; must match the AI service value |
+| `AI_AGENT_DAILY_LIMIT` | no | Agent requests per authenticated user per UTC day, defaults to `20` |
 | `TRUST_PROXY` | recommended | `1` behind one reverse proxy/load balancer, `false` if directly exposed |
 | `LOG_LEVEL` | no | `info` (use `debug` only while diagnosing) |
 
@@ -53,9 +55,12 @@ shorter than 32 characters.
 | --- | --- | --- |
 | `APP_ENV` | yes | `production` (refuses to start without a token) |
 | `AI_SERVICE_TOKEN` | yes | Same value as the backend |
+| `BACKEND_API_URL` | yes for agent search | Express origin reachable from FastAPI, e.g. `https://api-staging.example` |
 | `GEMINI_API_KEY` | yes for answers | Gemini API key; never exposed to the browser |
 | `GEMINI_EMBEDDING_MODEL` | no | Defaults to `gemini-embedding-2-preview`; must match ingestion |
 | `GEMINI_GENERATION_MODEL` | no | Defaults to `gemini-3.6-flash` |
+
+Set `BACKEND_API_URL` to the origin alone. The task search tool appends `/api/tasks` and uses the public listing without forwarding a user token.
 
 ### Frontend (`frontend/`)
 
@@ -289,8 +294,10 @@ Staging smoke checklist (disposable accounts):
    the submission; then confirm it as the poster and check the completion
    notification on the assignee account.
 5. Open the task detail while logged out and confirm no emails are exposed.
-6. Ask the AI assistant a policy question and confirm an answer with sources.
-7. Confirm `GET /health` on both services and that the frontend loads deep
+6. Search for the test task in the AI assistant and check the matching card.
+7. Ask for a draft with a title, description, reward, pickup, and drop location. Edit the reward, post the draft once, and check the edited task under **My posted**.
+8. Ask the AI assistant a policy question and confirm an answer with sources. Recheck the existing Express `POST /api/ai/chat` policy endpoint with an authenticated test request.
+9. Confirm `GET /health` on both services and that the frontend loads deep
    links such as `/login` and `/dashboard`.
 
 ## 11. Rollback

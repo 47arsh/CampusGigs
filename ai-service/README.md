@@ -54,6 +54,8 @@ The retriever, embeddings client, and vector store are created lazily on the fir
 
 Tests mock the generation layer and do not call Gemini, so they run without API credits. CI installs `requirements-dev.txt` and runs the same command on every push and pull request.
 
+The separate [manual Gemini evaluation](evals/README.md) exercises 30 versioned prompts against the configured model and reports measured tool-choice and field accuracy. Start with `python -m evals.run --list` to inspect the cases without spending quota.
+
 
 ## API
 
@@ -95,7 +97,7 @@ Send `X-Internal-Token` with the same token used by Express. Supply up to ten me
 
 The response contains `reply`, `tasks`, `draft`, and `sources`. Search returns up to five open tasks from the public Express listing and includes `id`, `title`, `description`, `reward`, `pickupLocation`, `dropLocation`, and `deadline`. Drafts use the task creation fields and must be reviewed and posted by the user through Express. An omitted draft deadline is represented as `null` and should be left out when submitting the task. Campus document sources use the same fields as `/chat`.
 
-The agent allows four tool calls per request. It returns `429` when the AI provider or task search is rate-limited, `503` when task search is unavailable, `504` when task search times out, and `502` for other agent processing failures.
+The agent allows four tool calls per request and caps each Gemini generation request at 20 seconds. It uses low thinking for Gemini 3 models to keep interactive tool calls responsive. It returns `429` when the AI provider or task search is rate-limited, `503` when task search is unavailable, `504` when task search times out, and `502` for other agent processing failures.
 
 ## Deployment
 

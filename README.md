@@ -136,6 +136,8 @@ This means notifications remain available even if the user is offline and reconn
 
 CampusGigs also includes a separate AI service that uses **Retrieval-Augmented Generation (RAG)** to answer questions using campus-specific knowledge.
 
+The dashboard assistant can search open tasks, prepare an editable draft, and look up campus policies. Users publish a draft through the normal task creation flow after reviewing it. The authenticated Express agent endpoint carries recent conversation history and the user's timezone to FastAPI.
+
 The system uses:
 
 * Document ingestion
@@ -262,7 +264,7 @@ The goal is to evolve the application while keeping the architecture understanda
 CampusGigs/
 ├── frontend/      React + Vite single-page app
 ├── backend/       Express REST API, Socket.IO server, MongoDB models
-├── ai-service/    FastAPI RAG service (LangChain + Gemini + ChromaDB)
+├── ai-service/    FastAPI agent, RAG service, and Gemini evaluations
 └── .github/       CI workflow (backend tests, AI tests, frontend checks)
 ```
 
@@ -291,6 +293,7 @@ Required environment variables (see `backend/.env.example` for the full list):
 | `CORS_ORIGINS` | no | Comma-separated allowed browser origins |
 | `AI_SERVICE_URL` | no | Base URL of the AI service |
 | `AI_SERVICE_TOKEN` | no | Shared secret forwarded to the AI service; production requires it together with `AI_SERVICE_URL` |
+| `AI_AGENT_DAILY_LIMIT` | no | Requests per signed-in user per UTC day, default `20` |
 | `TRUST_PROXY` | no | Number of trusted proxy hops (`false` when directly exposed) |
 | `LOG_LEVEL` | no | `error` / `warn` / `info` / `debug` |
 | `TEST_MONGO_URI` | tests | Local MongoDB used by the test suite |
@@ -302,10 +305,12 @@ cd ai-service
 python -m venv .venv
 .venv/Scripts/activate       # source .venv/bin/activate on macOS/Linux
 pip install -r requirements-dev.txt
-cp .env.example .env         # set GEMINI_API_KEY and AI_SERVICE_TOKEN
+cp .env.example .env         # set GEMINI_API_KEY, AI_SERVICE_TOKEN, and BACKEND_API_URL
 python rag/ingest.py         # build the Chroma vector store from knowledge/
 python -m uvicorn main:app --reload --port 8000
 ```
+
+Set `AI_SERVICE_URL=http://localhost:8000` in Express and `BACKEND_API_URL=http://localhost:3000` in FastAPI for the default local ports. Use the same `AI_SERVICE_TOKEN` in both services.
 
 ### 3. Frontend
 
@@ -337,6 +342,8 @@ throwaway `campusgigs_test_*` databases on `TEST_MONGO_URI`
 (default `mongodb://127.0.0.1:27017`). CI runs all three suites on every push
 and pull request via `.github/workflows/ci.yml`.
 
+Run `npm run test:e2e` from `backend/` for the disposable local lifecycle check. For live tool-choice and field measurements, run the [manual Gemini evaluation](ai-service/evals/README.md) from `ai-service/`.
+
 ---
 
 ## Deployment Notes
@@ -353,9 +360,10 @@ and pull request via `.github/workflows/ci.yml`.
   rate limiting sees real client IPs.
 * **AI service** — set `AI_SERVICE_TOKEN` on both services; the backend sends
   it as `X-Internal-Token` and the AI service rejects requests without it.
-  Point `AI_SERVICE_URL` at the deployed service, use `APP_ENV=production` on
-  the AI service, and note that both services refuse to start in production if
-  the URL/token pair or a 32+ character `JWT_SECRET` is missing.
+  Point Express `AI_SERVICE_URL` at FastAPI and set FastAPI `BACKEND_API_URL`
+  to the Express origin reachable from FastAPI. FastAPI uses that origin for
+  public task search. Use `APP_ENV=production` on FastAPI and a 32+ character
+  `JWT_SECRET` on Express.
 * **Frontend** — build with `npm run build` and host `dist/`; set
   `VITE_API_URL` and `VITE_SOCKET_URL` at build time to the public backend
   URLs.

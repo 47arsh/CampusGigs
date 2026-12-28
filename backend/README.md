@@ -86,6 +86,8 @@ Task events persist a notification in MongoDB and emit it to the recipient's Soc
 
 `npm test` runs the suite with `node --test` against an isolated `campusgigs_test_*` database. The helper refuses Atlas or shared cluster URIs; point `TEST_MONGO_URI` at local MongoDB (default `mongodb://127.0.0.1:27017`). Never run the suite against production data.
 
+Use `npm run test:e2e` for the local HTTP and Socket.IO lifecycle checks. Use the [staging verification checklist](../docs/staging-deployment.md#10-verification) to exercise agent search, draft editing and posting, and policy answers through the frontend.
+
 ## Operations
 
 * `GET /health` answers `{ "status": "ok" }`; the HTTP server only starts listening after MongoDB connects.
