@@ -53,6 +53,7 @@ All endpoints are prefixed with `/api`. JSON bodies are limited to 32 KB and val
 | `GET` | `/api/notifications` | JWT | List notifications (`page`, `limit`) |
 | `PATCH` | `/api/notifications/:id/read` | JWT | Mark a notification as read |
 | `POST` | `/api/ai/chat` | JWT | Ask the campus assistant (rate limited) |
+| `POST` | `/api/ai/agent` | JWT | Search tasks, prepare drafts, or look up campus policies (rate limited) |
 | `GET` | `/health` | – | Readiness probe |
 
 List responses keep the existing array fields and add a `pagination` object (`page`, `limit`, `total`, `totalPages`, `hasNextPage`, `hasPrevPage`).
