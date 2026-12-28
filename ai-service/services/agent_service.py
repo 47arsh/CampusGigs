@@ -3,7 +3,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from langchain.agents import create_agent
-from langchain.agents.middleware import after_model
+from langchain.agents.middleware import after_model, before_model
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
@@ -46,6 +46,27 @@ def enforce_step_limit(state, runtime):
         raise AgentStepLimit
 
 
+@before_model(can_jump_to=["end"])
+def finish_task_requests(state, runtime):
+    results = []
+    for message in reversed(state["messages"]):
+        if not isinstance(message, ToolMessage):
+            break
+        if message.name not in {"search_tasks", "draft_task"} or message.artifact is None:
+            return None
+        results.append(message)
+    if not results:
+        return None
+
+    replies = []
+    searches = [message.artifact for message in results if message.name == "search_tasks"]
+    if searches:
+        replies.append("Here are the matching tasks." if searches[0] else "No matching tasks found.")
+    if any(message.name == "draft_task" for message in results):
+        replies.append("Your draft is ready to review and post.")
+    return {"jump_to": "end", "messages": [AIMessage(content=" ".join(replies))]}
+
+
 def build_model():
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
@@ -74,7 +95,7 @@ def run_agent(
             f"{SYSTEM_PROMPT}\nCurrent local time: {local_now.isoformat(timespec='seconds')}. "
             f"User timezone: {request.timezone}."
         ),
-        middleware=[enforce_step_limit],
+        middleware=[enforce_step_limit, finish_task_requests],
     )
     messages = [
         (HumanMessage if item.role == "user" else AIMessage)(content=item.content)

@@ -66,8 +66,7 @@ def test_scoring_counts_missing_fields_and_errors_without_awarding_no_tool_credi
     assert not run.compare(run.MISSING, "excludes", ["CANARY"])
 
 
-@pytest.mark.parametrize(("max_calls", "expected_rows"), [(3, 1), (1, 0)])
-def test_calls_are_traced_and_budget_can_stop_mid_case(monkeypatch, max_calls, expected_rows):
+def test_calls_are_traced_and_budget_stops_before_an_extra_model_call(monkeypatch):
     case = run.load_cases()[0]
     monkeypatch.setattr(agent_service, "build_model", lambda: ToolModel(responses=[
         AIMessage(content="", tool_calls=[{
@@ -81,19 +80,15 @@ def test_calls_are_traced_and_budget_can_stop_mid_case(monkeypatch, max_calls, e
         "reward": 75, "pickupLocation": "Hostel B", "dropLocation": "Main Library",
     }]}
     monkeypatch.setattr(agent_tools.httpx, "get", Mock(return_value=backend))
-    budget = run.CallBudget(0.001, max_calls)
-    rows, stopped = run.run_cases([case], budget)
-    assert len(rows) == expected_rows
-    if expected_rows:
-        assert run.totals(rows) == {
-            "tool_choice": {"correct": 1, "total": 1},
-            "fields": {"correct": 3, "total": 3},
-        }
-        assert stopped is None
-        assert budget.used == 2
-    else:
-        assert stopped == {"reason": "model call budget", "resume_case": case["id"]}
-        assert budget.used == 1
+    budget = run.CallBudget(0.001, 1)
+    rows, stopped = run.run_cases([case, {**case, "id": "next"}], budget)
+    assert len(rows) == 1
+    assert run.totals(rows) == {
+        "tool_choice": {"correct": 1, "total": 1},
+        "fields": {"correct": 3, "total": 3},
+    }
+    assert stopped == {"reason": "model call budget", "resume_case": "next"}
+    assert budget.used == 1
 
 
 def test_pacing_and_provider_rate_limit(monkeypatch):

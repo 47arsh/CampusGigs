@@ -99,6 +99,8 @@ The response contains `reply`, `tasks`, `draft`, and `sources`. Search returns u
 
 The agent allows four tool calls per request and caps each Gemini generation request at 20 seconds. It uses low thinking for Gemini 3 models to keep interactive tool calls responsive. It returns `429` when the AI provider or task search is rate-limited, `503` when task search is unavailable, `504` when task search times out, and `502` for other agent processing failures.
 
+When a tool batch produces only successful searches or drafts, FastAPI returns those results with a short built-in reply. This saves a second Gemini call and keeps listing text out of that follow-up.
+
 ## Deployment
 
 Deploy with `uvicorn main:app --host 0.0.0.0 --port $PORT`. Chroma data is not committed, so run `python rag/ingest.py` once in the target environment (or mount a persistent volume for `chroma_db/`) before serving questions. Set `GEMINI_API_KEY`, `AI_SERVICE_TOKEN`, and `APP_ENV=production` as platform variables, and configure the backend with the same token plus an `AI_SERVICE_URL` reachable from the API host. The backend also refuses to start in production if one of that pair is set without the other.
