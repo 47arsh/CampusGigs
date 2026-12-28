@@ -5,8 +5,18 @@ from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException
+from google.genai.errors import APIError
+from langgraph.errors import GraphRecursionError
 from pydantic import BaseModel, Field
 
+from services.agent_service import AgentStepLimit, STEP_LIMIT_REPLY, run_agent
+from services.agent_tools import (
+    AgentRequest,
+    AgentResponse,
+    TaskSearchRateLimited,
+    TaskSearchTimeout,
+    TaskSearchUnavailable,
+)
 from services.rag_service import RAGService
 
 load_dotenv()
@@ -37,6 +47,12 @@ def require_internal_token(x_internal_token: str | None = Header(default=None)) 
         return
     if not x_internal_token or not secrets.compare_digest(x_internal_token, AI_SERVICE_TOKEN):
         raise HTTPException(status_code=401, detail="Unauthorized.")
+
+
+def require_agent_token(x_internal_token: str | None = Header(default=None)) -> None:
+    if not AI_SERVICE_TOKEN:
+        raise HTTPException(status_code=503, detail="The CampusGigs agent is unavailable.")
+    require_internal_token(x_internal_token)
 
 
 @asynccontextmanager
@@ -73,3 +89,25 @@ def chat(request: ChatRequest):
     except Exception as exc:  # pragma: no cover - defensive path
         logger.exception("LLM request failed: %s", type(exc).__name__)
         raise HTTPException(status_code=502, detail="The AI provider could not process the request.") from exc
+
+
+@app.post("/agent", dependencies=[Depends(require_agent_token)], response_model=AgentResponse)
+def agent(request: AgentRequest):
+    try:
+        return run_agent(request, service)
+    except (AgentStepLimit, GraphRecursionError):
+        return AgentResponse(reply=STEP_LIMIT_REPLY)
+    except TaskSearchTimeout as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except TaskSearchRateLimited as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except TaskSearchUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        cause = exc
+        while cause is not None:
+            if isinstance(cause, APIError) and cause.code == 429:
+                raise HTTPException(status_code=429, detail="The AI service is busy. Try again shortly.") from exc
+            cause = cause.__cause__
+        logger.error("CampusGigs agent failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="The CampusGigs agent could not complete the request.") from exc
