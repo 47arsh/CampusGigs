@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api.js";
 import { formatDeadline } from "../lib/formatTimestamp.js";
 import { useAuth } from "../context/AuthContext.jsx";
+import DraftTaskCard from "./DraftTaskCard.jsx";
 
 const messageLimit = 2000;
 const historyLimit = 10;
@@ -26,7 +27,7 @@ function FoundTaskCard({ task }) {
   );
 }
 
-function AssistantReply({ message }) {
+function AssistantReply({ message, onPostTask }) {
   return (
     <li className="min-w-0 space-y-3">
       <div className="rounded-xl bg-slate-50 px-4 py-3 text-slate-700">
@@ -50,11 +51,12 @@ function AssistantReply({ message }) {
           {message.tasks.map((task) => <FoundTaskCard key={task.id} task={task} />)}
         </div>
       )}
+      {message.draft && <DraftTaskCard draft={message.draft} onPostTask={onPostTask} />}
     </li>
   );
 }
 
-function AiAssistant() {
+function AiAssistant({ onPostTask }) {
   const { token } = useAuth();
   const [message, setMessage] = useState("");
   const [history, setHistory] = useState([]);
@@ -98,6 +100,7 @@ function AiAssistant() {
         content: response.reply,
         sources: response.sources,
         tasks: response.tasks,
+        draft: response.draft,
       }]);
     } catch (requestError) {
       setHistory(history);
@@ -113,7 +116,7 @@ function AiAssistant() {
     <section className="mt-7 max-w-3xl min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
       <h2 className="font-[Manrope] text-2xl font-extrabold">CampusGigs AI Assistant</h2>
       <p className="mt-2 text-sm leading-6 text-slate-600">
-        Find open tasks or ask about campus policies.
+        Find open tasks, prepare a draft, or ask about campus policies.
       </p>
 
       {history.length > 0 && (
@@ -129,7 +132,7 @@ function AiAssistant() {
               <p className="mt-1 whitespace-pre-wrap text-sm leading-6 [overflow-wrap:anywhere]">{entry.content}</p>
             </li>
           ) : (
-            <AssistantReply key={index} message={entry} />
+            <AssistantReply key={index} message={entry} onPostTask={onPostTask} />
           ))}
         </ol>
       )}

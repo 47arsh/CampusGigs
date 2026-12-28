@@ -55,4 +55,14 @@ describe("api", () => {
       status: 500,
     });
   });
+
+  it("preserves structured validation messages from the API", async () => {
+    const errors = [{ path: ["deadline"], message: "Deadline must be in the future" }];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ message: "Validation failed", errors }, 400)));
+    await expect(api("/tasks", { method: "POST" })).rejects.toMatchObject({
+      message: "Validation failed",
+      status: 400,
+      details: errors,
+    });
+  });
 });

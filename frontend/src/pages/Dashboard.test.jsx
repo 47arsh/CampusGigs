@@ -172,6 +172,57 @@ describe("Dashboard", () => {
     expect(api).toHaveBeenCalledWith(expect.stringContaining("page=2"));
   });
 
+  it("publishes an assistant draft with the user's token and refreshes the dashboard lists", async () => {
+    const draft = {
+      title: "Assistant parcel draft",
+      description: "Bring a parcel from the mailroom to the hostel.",
+      reward: 65,
+      pickupLocation: "Mailroom",
+      dropLocation: "Hostel",
+    };
+    const previousApi = api.getMockImplementation();
+    api.mockImplementation((path, options) => {
+      if (path === "/ai/agent") {
+        return Promise.resolve({ reply: "Review this parcel draft.", tasks: [], sources: [], draft });
+      }
+      if (path === "/tasks" && options?.method === "POST") {
+        postedTasks = [{ ...draft, _id: "posted-draft", status: "open" }, ...postedTasks];
+        return Promise.resolve({ task: postedTasks[0] });
+      }
+      return previousApi(path, options);
+    });
+
+    await renderDashboard();
+    await clickButton("AI Assistant");
+    const composer = container.querySelector("#ai-message");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(composer, "Draft a parcel pickup.");
+      composer.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => composer.form.requestSubmit());
+    expect(api).not.toHaveBeenCalledWith("/tasks", expect.anything());
+
+    await clickButton("Browse tasks");
+    await clickButton("AI Assistant");
+    const draftForm = container.querySelector('form[aria-label="Task draft"]');
+    expect(draftForm).not.toBeNull();
+    api.mockClear();
+    await act(async () => draftForm.requestSubmit());
+
+    expect(api).toHaveBeenCalledWith("/tasks", {
+      method: "POST",
+      token: "test-token",
+      body: JSON.stringify(draft),
+    });
+    expect(api).toHaveBeenCalledWith("/tasks?status=open&limit=50&page=1");
+    expect(api).toHaveBeenCalledWith("/tasks/my/posted?limit=100", { token: "test-token" });
+    expect(api).toHaveBeenCalledWith("/tasks/my/accepted?limit=100", { token: "test-token" });
+    expect(draftForm.querySelector('button[type="submit"]').disabled).toBe(true);
+    await clickButton("My posted (2)");
+    expect([...container.querySelectorAll("main section:not([hidden]) article h3")]
+      .some((heading) => heading.textContent === draft.title)).toBe(true);
+  });
+
   it("submits a review for a completed task", async () => {
     await renderDashboard();
     await act(async () => {});

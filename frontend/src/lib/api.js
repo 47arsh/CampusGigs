@@ -15,6 +15,7 @@ export async function api(path, { token, ...options } = {}) {
   if (!response.ok) {
     const error = new Error(data.message || "Something went wrong. Please try again.");
     error.status = response.status;
+    if (Array.isArray(data.errors)) error.details = data.errors;
     throw error;
   }
 

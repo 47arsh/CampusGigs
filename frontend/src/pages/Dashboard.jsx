@@ -527,24 +527,28 @@ function Dashboard() {
     setListsRefresh((count) => count + 1);
   }
 
+  async function publishTask(task) {
+    setError("");
+    await api("/tasks", {
+      method: "POST",
+      token,
+      body: JSON.stringify(task),
+    });
+    refreshAll();
+  }
+
   async function createTask(event) {
     event.preventDefault();
     setSaving(true);
-    setError("");
     try {
-      await api("/tasks", {
-        method: "POST",
-        token,
-        body: JSON.stringify({
-          ...form,
-          reward: Number(form.reward),
-          deadline: form.deadline ? new Date(form.deadline).toISOString() : undefined,
-        }),
+      await publishTask({
+        ...form,
+        reward: Number(form.reward),
+        deadline: form.deadline ? new Date(form.deadline).toISOString() : undefined,
       });
       setForm(emptyTask);
       setMessage("Your task is live and ready for helpers.");
       setTab("posted");
-      refreshAll();
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -667,7 +671,7 @@ function Dashboard() {
         )}
 
         <div hidden={tab !== "assistant"}>
-          <AiAssistant key={token} />
+          <AiAssistant key={token} onPostTask={publishTask} />
         </div>
 
         {tab === "create" && (

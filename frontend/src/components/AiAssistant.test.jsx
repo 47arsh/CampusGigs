@@ -27,9 +27,19 @@ const listing = {
   deadline: "2030-01-01T15:00:00Z",
 };
 
+const draft = {
+  title: "Pick up a parcel",
+  description: "Please collect my parcel and bring it to my room.",
+  reward: 75,
+  pickupLocation: "Mailroom",
+  dropLocation: "Residence hall",
+  deadline: null,
+};
+
 describe("AiAssistant", () => {
   let container;
   let root;
+  let onPostTask;
 
   const agentCalls = () => api.mock.calls.filter(([path]) => path === "/ai/agent");
 
@@ -48,14 +58,29 @@ describe("AiAssistant", () => {
     });
   };
 
+  const showDraft = async (fields = {}) => {
+    api.mockResolvedValueOnce(reply("Review the draft before posting.", { draft: { ...draft, ...fields } }));
+    await send("Draft a parcel pickup.");
+    return container.querySelector('form[aria-label="Task draft"]');
+  };
+
+  const editDraftInput = async (form, type, value) => {
+    const input = form.querySelector(`input[type="${type}"]`);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+
   beforeEach(async () => {
     localStorage.setItem("campusgigs_token", "test-token");
     api.mockResolvedValue({});
+    onPostTask = vi.fn().mockResolvedValue(undefined);
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
     await act(async () => {
-      root.render(<AuthProvider><AiAssistant /></AuthProvider>);
+      root.render(<AuthProvider><AiAssistant onPostTask={onPostTask} /></AuthProvider>);
     });
   });
 
@@ -137,5 +162,72 @@ describe("AiAssistant", () => {
     expect(JSON.parse(agentCalls().at(-1)[1].body).history).toEqual([
       { role: "user", content: "Find tasks." },
     ]);
+  });
+
+  it("posts the edited draft once, with an empty deadline omitted", async () => {
+    let finish;
+    onPostTask.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const form = await showDraft();
+    expect(onPostTask).not.toHaveBeenCalled();
+    expect(form.querySelector("textarea").value).toBe(draft.description);
+    await editDraftInput(form, "number", "125.50");
+
+    await act(async () => {
+      form.requestSubmit();
+      form.requestSubmit();
+    });
+    const { deadline: _deadline, ...fields } = draft;
+    expect(onPostTask).toHaveBeenCalledExactlyOnceWith({ ...fields, reward: 125.5 });
+    expect(form.querySelector('button[type="submit"]').disabled).toBe(true);
+    expect(form.querySelector('button[type="button"]').disabled).toBe(true);
+
+    await act(async () => finish());
+    expect(form.querySelector('button[type="submit"]').textContent).toBe("Posted");
+    expect(form.querySelector('button[type="submit"]').disabled).toBe(true);
+    expect(form.textContent).toContain("Your task is live in My posted.");
+    await act(async () => form.requestSubmit());
+    expect(onPostTask).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows task validation errors and preserves the draft for correction", async () => {
+    const failure = Object.assign(new Error("Validation failed"), {
+      details: [{ path: ["reward"], message: "Reward must be at least 10" }],
+    });
+    onPostTask.mockRejectedValueOnce(failure);
+    const form = await showDraft();
+    await act(async () => form.requestSubmit());
+    expect(form.querySelector('[role="alert"]').textContent).toBe("Reward must be at least 10");
+    expect(form.querySelector('input[type="number"]').value).toBe("75");
+    expect(form.querySelector('button[type="submit"]').disabled).toBe(false);
+
+    await editDraftInput(form, "number", "100");
+    await act(async () => form.requestSubmit());
+    expect(onPostTask).toHaveBeenCalledTimes(2);
+    expect(onPostTask).toHaveBeenLastCalledWith(expect.objectContaining({ reward: 100 }));
+    expect(form.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("discards a draft without submitting it", async () => {
+    const form = await showDraft();
+    await act(async () => form.querySelector('button[type="button"]').click());
+    expect(container.querySelector('form[aria-label="Task draft"]')).toBeNull();
+    expect(container.querySelector('[role="status"]').textContent).toBe("Draft discarded.");
+    expect(onPostTask).not.toHaveBeenCalled();
+  });
+
+  it("rejects a past deadline and submits an edited local deadline as an ISO timestamp", async () => {
+    const form = await showDraft({ deadline: "2000-01-01T15:00:00Z" });
+    await act(async () => form.requestSubmit());
+    expect(form.querySelector('[role="alert"]').textContent).toContain("deadline in the future");
+    expect(onPostTask).not.toHaveBeenCalled();
+
+    const nextYear = new Date().getFullYear() + 1;
+    const futureLocal = nextYear + "-01-15T17:00";
+    await editDraftInput(form, "datetime-local", futureLocal);
+    await act(async () => form.requestSubmit());
+    expect(onPostTask).toHaveBeenCalledExactlyOnceWith({
+      ...draft,
+      deadline: new Date(futureLocal).toISOString(),
+    });
   });
 });
