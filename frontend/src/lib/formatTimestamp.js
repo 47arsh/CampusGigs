@@ -1,3 +1,12 @@
+const deadlineFormatter = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+export function formatDeadline(value) {
+  return deadlineFormatter.format(new Date(value));
+}
+
 export function formatTimestamp(value, now = Date.now()) {
   const elapsed = Math.max(0, now - new Date(value).getTime());
   const minutes = Math.floor(elapsed / 60000);

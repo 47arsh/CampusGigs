@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import AiAssistant from "../components/AiAssistant.jsx";
 import Navbar from "../components/Navbar.jsx";
 import { api } from "../lib/api.js";
+import { formatDeadline } from "../lib/formatTimestamp.js";
 import { useAuth } from "../context/AuthContext.jsx";
 
 const emptyTask = {
@@ -13,13 +14,6 @@ const emptyTask = {
   dropLocation: "",
   deadline: "",
 };
-
-const deadlineFormatter = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-
-const formatDeadline = (value) => deadlineFormatter.format(new Date(value));
 
 const badgeStyles = {
   open: "bg-emerald-50 text-emerald-700",
@@ -672,7 +666,9 @@ function Dashboard() {
           </section>
         )}
 
-        {tab === "assistant" && <AiAssistant />}
+        <div hidden={tab !== "assistant"}>
+          <AiAssistant key={token} />
+        </div>
 
         {tab === "create" && (
           <section className="mt-7 max-w-2xl rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
