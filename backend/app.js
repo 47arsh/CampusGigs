@@ -25,6 +25,8 @@ app.use(cors({
     allowedHeaders: ["Content-Type", "Authorization"]
 }));
 
+// Ten 2,000-character messages can occupy up to 240 KB when JSON escapes Unicode.
+app.post("/api/ai/agent", express.json({ limit: "256kb" }));
 app.use(express.json({ limit: "32kb" }));
 
 app.use("/api/tasks", taskRoutes);

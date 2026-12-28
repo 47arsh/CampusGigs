@@ -136,6 +136,23 @@ describe("AI agent proxy", () => {
         assert.deepEqual(call.body, agentPayload);
     });
 
+    it("accepts ten full-length JSON-escaped Unicode messages", async () => {
+        upstreamHandler = (_req, res) => reply(res, 200, agentResponse);
+        const history = Array.from({ length: 10 }, (_, index) => ({
+            role: index % 2 === 0 ? "assistant" : "user",
+            content: "🎵".repeat(2000)
+        }));
+        const body = JSON.stringify({ history, timezone: "UTC" }).replaceAll("🎵", "\\ud83c\\udfb5");
+        const response = await helpers.jsonRequest(server.baseUrl, "/api/ai/agent", {
+            method: "POST",
+            token: tokenFor(),
+            body,
+            headers: { "X-Forwarded-For": "192.0.2.13" }
+        });
+        assert.equal(response.status, 200);
+        assert.deepEqual(calls.at(-1).body, { history, timezone: "UTC" });
+    });
+
     it("uses the existing status mapping for upstream errors", async () => {
         for (const [upstreamStatus, status] of [[429, 429], [502, 502], [503, 500], [422, 400]]) {
             upstreamHandler = (_req, res) => reply(res, upstreamStatus, { detail: "Upstream error" });
