@@ -116,7 +116,7 @@ const getTasks = async (req, res, next) => {
     try {
         await autoConfirmStaleTasks({ io: req.app.get("io") });
 
-        const { page, limit , minReward , maxReward , status } = req.query;
+        const { page, limit, minReward, maxReward, status, search } = req.query;
 
         const skip = (page - 1) * limit;
 
@@ -130,6 +130,22 @@ const getTasks = async (req, res, next) => {
                 { deadline: null },
                 { deadline: mongoose.trusted({ $gt: new Date() }) }
             ]);
+        }
+
+        if (search) {
+            const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const pattern = new RegExp(escapedSearch, "i");
+            const searchFilter = {
+                $or: mongoose.trusted(["title", "description", "pickupLocation", "dropLocation"]
+                    .map((field) => ({ [field]: pattern })))
+            };
+
+            if (filter.$or) {
+                filter.$and = mongoose.trusted([{ $or: filter.$or }, searchFilter]);
+                delete filter.$or;
+            } else {
+                filter.$or = searchFilter.$or;
+            }
         }
 
         if (minReward !== undefined || maxReward !== undefined) {
