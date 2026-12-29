@@ -97,7 +97,14 @@ def test_generate_answer_requires_api_key(monkeypatch):
 
 def test_generate_answer_returns_answer_and_sources(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.setattr(rag_service_module, "ChatGoogleGenerativeAI", FakeLLM)
+    monkeypatch.setenv("GEMINI_GENERATION_MODEL", "gemini-3.6-flash")
+    model = FakeLLM()
+
+    def build_model(**kwargs):
+        model.kwargs = kwargs
+        return model
+
+    monkeypatch.setattr(rag_service_module, "ChatGoogleGenerativeAI", build_model)
 
     service = make_service([
         {"text": "Cancellation policy text.", "source": "policy.md", "source_filename": "policy.md", "distance": 0.1},
@@ -107,6 +114,9 @@ def test_generate_answer_returns_answer_and_sources(monkeypatch):
     result = service.generate_answer("  How do I cancel?  ")
 
     assert result["answer"] == "Answer from the model."
+    assert model.kwargs["thinking_level"] == "low"
+    assert model.kwargs["timeout"] == 30
+    assert model.kwargs["max_retries"] == 1
     assert result["sources"] == [
         {"source": "policy.md", "source_filename": "policy.md", "distance": 0.1},
         {"source": "safety.md", "source_filename": "safety.md", "distance": 0.4},

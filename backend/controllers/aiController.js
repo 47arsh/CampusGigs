@@ -1,7 +1,7 @@
 import { env } from "../config/env.js";
 import { logger } from "../utils/logger.js";
 
-const AI_CHAT_TIMEOUT_MS = 20_000;
+const AI_CHAT_TIMEOUT_MS = 45_000;
 const AI_AGENT_TIMEOUT_MS = 45_000;
 
 const sendAgentResponse = (res, data) => {
@@ -41,11 +41,11 @@ const proxyAiRequest = async (res, path, payload) => {
         });
 
         const data = await response.json().catch(() => ({}));
-        if (isAgent) signal.throwIfAborted();
+        signal.throwIfAborted();
 
         if (!response.ok) {
-            const status = response.status === 429
-                ? 429
+            const status = response.status === 429 || (!isAgent && response.status === 504)
+                ? response.status
                 : response.status >= 500
                     ? response.status === 502 ? 502 : 500
                     : 400;

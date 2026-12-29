@@ -202,7 +202,7 @@ describe("AI agent proxy", () => {
         assert.deepEqual(response.body, { answer: "Policy answer", sources: [] });
         assert.equal(calls.at(-1).url, "/chat");
         assert.deepEqual(calls.at(-1).body, { message: "What is the policy?" });
-        assert.deepEqual(timer.mock.calls.map(({ arguments: args }) => args), [[20_000]]);
+        assert.deepEqual(timer.mock.calls.map(({ arguments: args }) => args), [[45_000]]);
     });
 
     it("enforces the daily quota atomically per user and resets it at midnight UTC", async (t) => {
