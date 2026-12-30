@@ -90,6 +90,21 @@ Use `npm run test:e2e` for the local HTTP and Socket.IO lifecycle checks. Use th
 
 ## Operations
 
+### PostgreSQL migration rehearsal
+
+The PostgreSQL schema and importer are available on the migration branch. The running API still uses MongoDB during this part of the migration.
+
+From `backend/`, point `MIGRATION_MONGO_URI` at a quiescent local MongoDB copy and `DATABASE_URL` at a dedicated local PostgreSQL database. Both database names must begin with `campusgigs_migration_`.
+
+```bash
+npx prisma generate
+npx prisma migrate deploy
+node scripts/import-mongo.mjs
+node scripts/import-mongo.mjs --apply
+```
+
+The first import verifies rows and relationships inside a transaction and rolls it back. Apply commits the verified rows. Repeating apply against the same source preserves IDs and updates the same rows. The importer refuses a destination with unrelated rows and excludes expired quota counters. Keep the source copy unchanged during the rehearsal.
+
 * `GET /health` answers `{ "status": "ok" }`; the HTTP server only starts listening after MongoDB connects.
 * `SIGTERM`/`SIGINT` stop accepting connections, close Socket.IO, disconnect MongoDB, and exit; a 10-second timer forces exit if shutdown stalls.
 * Task indexes (`status + createdAt`, `createdBy + createdAt`, `assignedTo + createdAt`) are declared on the schema and built by the driver at startup. No manual migration is needed.
