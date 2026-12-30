@@ -72,7 +72,7 @@ Rather than building isolated CRUD features, the project provided a single appli
 
 As the project grew, I extended the original marketplace with additional capabilities instead of replacing its core architecture.
 
-The application now includes a real-time notification system that allows users to receive updates when tasks are accepted, submitted, completed, or cancelled. Notifications are persisted in MongoDB so they remain available even when a user is offline.
+The application now includes a real-time notification system that allows users to receive updates when tasks are accepted, submitted, completed, or cancelled. Notifications are persisted in PostgreSQL so they remain available even when a user is offline.
 
 I also added a separate AI service for campus-related questions. This allowed me to explore how an existing web application can be extended with an AI component without putting the AI logic directly into the main backend.
 
@@ -115,7 +115,7 @@ Task Action
      ▼
 Express Controller
      │
-     ├──► MongoDB
+     ├──► PostgreSQL
      │      │
      │      └── Persist notification
      │
@@ -128,7 +128,7 @@ Express Controller
        🔔 Notification
 ```
 
-Notifications are persisted in MongoDB and delivered through Socket.IO when the recipient is online.
+Notifications are persisted in PostgreSQL and delivered through Socket.IO when the recipient is online.
 
 This means notifications remain available even if the user is offline and reconnects later.
 
@@ -188,8 +188,8 @@ CampusGigs Backend
 
 * Node.js
 * Express.js
-* MongoDB
-* Mongoose
+* PostgreSQL
+* Prisma
 * JWT
 * bcryptjs
 * Zod
@@ -215,7 +215,7 @@ CampusGigs Backend
 
 ## Project Architecture
 
-CampusGigs currently consists of a main MERN application and a separate AI service.
+CampusGigs consists of a React and Express marketplace backed by PostgreSQL, plus a separate FastAPI AI service.
 
 ```text
                     CampusGigs
@@ -226,7 +226,7 @@ CampusGigs currently consists of a main MERN application and a separate AI servi
              │                     │
        React + Express          FastAPI
              │                     │
-          MongoDB            LangChain
+          PostgreSQL         LangChain
              │                     │
        Socket.IO             Embeddings
              │                     │
@@ -263,7 +263,7 @@ The goal is to evolve the application while keeping the architecture understanda
 ```text
 CampusGigs/
 ├── frontend/      React + Vite single-page app
-├── backend/       Express REST API, Socket.IO server, MongoDB models
+├── backend/       Express REST API, Socket.IO server, Prisma schema
 ├── ai-service/    FastAPI agent, RAG service, and Gemini evaluations
 └── .github/       CI workflow (backend tests, AI tests, frontend checks)
 ```
@@ -272,14 +272,16 @@ CampusGigs/
 
 ## Local Development
 
-Prerequisites: Node.js 20+ (22 LTS recommended), Python 3.10, and a local MongoDB instance.
+Prerequisites: Node.js 20+ (22 LTS recommended), Python 3.10, and a local PostgreSQL instance.
 
 ### 1. Backend API
 
 ```bash
 cd backend
 npm install
-cp .env.example .env        # then fill in MONGO_URI and JWT_SECRET
+cp .env.example .env        # then fill in DATABASE_URL and JWT_SECRET
+npx prisma generate
+npx prisma migrate deploy
 npm run dev                 # nodemon, http://localhost:3000
 ```
 
@@ -287,7 +289,7 @@ Required environment variables (see `backend/.env.example` for the full list):
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `MONGO_URI` | yes | MongoDB connection string |
+| `DATABASE_URL` | yes | PostgreSQL connection string |
 | `JWT_SECRET` | yes | Signing key for access tokens (32+ random characters; enforced in production) |
 | `PORT` | no | HTTP port, defaults to `3000` |
 | `CORS_ORIGINS` | no | Comma-separated allowed browser origins |
@@ -296,7 +298,7 @@ Required environment variables (see `backend/.env.example` for the full list):
 | `AI_AGENT_DAILY_LIMIT` | no | Requests per signed-in user per UTC day, default `20` |
 | `TRUST_PROXY` | no | Number of trusted proxy hops (`false` when directly exposed) |
 | `LOG_LEVEL` | no | `error` / `warn` / `info` / `debug` |
-| `TEST_MONGO_URI` | tests | Local MongoDB used by the test suite |
+| `TEST_DATABASE_URL` | tests | Loopback PostgreSQL test database |
 
 ### 2. AI service
 
@@ -332,14 +334,13 @@ Optional frontend variables:
 ## Testing
 
 ```bash
-cd backend && npm test                                     # node:test + local MongoDB
+cd backend && npm test                                     # node:test + local PostgreSQL
 cd ai-service && .venv/Scripts/python.exe -m pytest tests -q
 cd frontend && npm test && npm run lint && npm run build
 ```
 
-The backend suite refuses to run against shared or Atlas clusters and uses
-throwaway `campusgigs_test_*` databases on `TEST_MONGO_URI`
-(default `mongodb://127.0.0.1:27017`). CI runs all three suites on every push
+The backend suite creates disposable schemas in the dedicated loopback
+PostgreSQL database configured by `TEST_DATABASE_URL`. CI runs all three suites on every push
 and pull request via `.github/workflows/ci.yml`.
 
 Run `npm run test:e2e` from `backend/` for the disposable local lifecycle check. For live tool-choice and field measurements, run the [manual Gemini evaluation](ai-service/evals/README.md) from `ai-service/`.
@@ -349,12 +350,11 @@ Run `npm run test:e2e` from `backend/` for the disposable local lifecycle check.
 ## Deployment Notes
 
 * **Backend** — run `npm start` (`node server.js`) on Node 20+. The process
-  exposes `GET /health` for readiness checks, listens only after MongoDB
+  exposes `GET /health` for readiness checks, listens only after PostgreSQL
   connects, and drains Socket.IO connections and the database on
   `SIGTERM`/`SIGINT`.
-* **Indexes** — task indexes are declared on the Mongoose schema and built by
-  the driver at startup. No manual migration or data backfill is required;
-  existing documents remain compatible.
+* **Database** — generate the Prisma client and apply the checked-in migrations
+  before starting the API. See the backend README for a local MongoDB import rehearsal.
 * **CORS** — set `CORS_ORIGINS` to the deployed frontend origin(s). In
   production behind a reverse proxy set `TRUST_PROXY` to the number of hops so
   rate limiting sees real client IPs.
@@ -368,6 +368,6 @@ Run `npm run test:e2e` from `backend/` for the disposable local lifecycle check.
   `VITE_API_URL` and `VITE_SOCKET_URL` at build time to the public backend
   URLs.
 
-For the full staging checklist (environment variables, hosting, MongoDB
-indexes, Chroma persistence, smoke tests, and rollback), see
+For the full staging checklist (environment variables, hosting, PostgreSQL
+migrations, Chroma persistence, smoke tests, and rollback), see
 [`docs/staging-deployment.md`](docs/staging-deployment.md).

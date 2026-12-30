@@ -1,11 +1,11 @@
 # Staging Deployment Guide
 
 This guide describes how to run CampusGigs on a staging environment: the Vite
-frontend, the Express + Socket.IO API, the FastAPI AI service, MongoDB, and the
+frontend, the Express + Socket.IO API, the FastAPI AI service, PostgreSQL, and the
 persisted Chroma vector store.
 
 Nothing here should ever point at the production database. Use a dedicated
-staging MongoDB database (or cluster) and disposable test accounts.
+staging PostgreSQL database and disposable test accounts.
 
 ## 1. Topology
 
@@ -18,7 +18,7 @@ Express API (public) ── internal HTTP + X-Internal-Token ──► FastAPI A
 Express API (public) ◄────── public GET /api/tasks ───────── FastAPI AI service
    │                                                            │
    ▼                                                            ▼
-MongoDB Atlas (staging db)                              chroma_db/ (persistent disk)
+PostgreSQL (staging db)                              chroma_db/ (persistent disk)
 ```
 
 - The API is the only browser-facing server. Socket.IO runs on the same
@@ -36,7 +36,7 @@ MongoDB Atlas (staging db)                              chroma_db/ (persistent d
 | --- | --- | --- |
 | `NODE_ENV` | yes | `production` (enables fail-closed checks) |
 | `PORT` | no | Provided by the host, defaults to `3000` |
-| `MONGO_URI` | yes | Staging connection string, e.g. `mongodb+srv://…/campusgigs_staging` |
+| `DATABASE_URL` | yes | Staging connection string, e.g. `postgresql://…/campusgigs_staging` |
 | `JWT_SECRET` | yes | 32+ random characters; startup fails below 32 in production |
 | `CORS_ORIGINS` | yes | `https://staging-app.example` (comma-separated, exact origins) |
 | `AI_SERVICE_URL` | yes | Internal URL of the AI service, e.g. `https://campusgigs-ai-staging.onrender.com` |
@@ -80,7 +80,9 @@ Backend:
 ```bash
 cd backend
 npm ci
-npm start                 # node server.js, listens after MongoDB connects
+npx prisma generate
+npx prisma migrate deploy
+npm start                 # node server.js, listens after PostgreSQL connects
 ```
 
 AI service:
@@ -118,7 +120,7 @@ Python web service with a persistent disk.
   a private/internal URL where the platform supports it.
 - **Frontend**: build command `npm ci && npm run build`, output `dist/`,
   configure the SPA rewrite.
-- **MongoDB Atlas**: create a staging database/user, restrict network access to
+- **PostgreSQL**: create a staging database/user, restrict network access to
   the hosting provider's egress addresses (or use private endpoints), and never
   share the production user.
 
@@ -143,92 +145,11 @@ python -m uvicorn main:app --host 0.0.0.0 --port $PORT
   tokens are rejected at handshake and existing sockets are disconnected when
   their token expires (1 hour).
 
-## 6. MongoDB staging setup
+## 6. PostgreSQL staging setup
 
-Never reset or drop a shared database. Create a separate staging database, for
-example `campusgigs_staging`, on a staging cluster.
+Create a dedicated PostgreSQL database and role for staging. Set DATABASE_URL in the backend environment. Apply the checked-in Prisma migrations before starting Express. The migration creates the task, notification, and review indexes, the unique normalized email and task/reviewer constraints, and foreign keys. The quota expiry index supports cleanup on agent requests.
 
-### Indexes
-
-The schemas declare these indexes:
-
-| Collection | Index |
-| --- | --- |
-| `tasks` | `{ status: 1, createdAt: -1 }` |
-| `tasks` | `{ status: 1, deadline: 1 }` |
-| `tasks` | `{ createdBy: 1, createdAt: -1 }` |
-| `tasks` | `{ assignedTo: 1, createdAt: -1 }` |
-| `notifications` | `{ recipient: 1 }` |
-| `notifications` | `{ read: 1 }` |
-| `notifications` | `{ createdAt: 1 }` |
-| `notifications` | `{ recipient: 1, read: 1, createdAt: -1 }` |
-| `users` | `{ email: 1 }` (unique) |
-
-Mongoose builds them at startup (`autoIndex`). Pre-creating them on a large
-staging collection avoids a slow first boot:
-
-```bash
-mongosh "$STAGING_MONGO_URI" --eval '
-const app = db.getSiblingDB("campusgigs_staging");
-app.tasks.createIndex({ status: 1, createdAt: -1 });
-app.tasks.createIndex({ status: 1, deadline: 1 });
-app.tasks.createIndex({ createdBy: 1, createdAt: -1 });
-app.tasks.createIndex({ assignedTo: 1, createdAt: -1 });
-app.notifications.createIndex({ recipient: 1 });
-app.notifications.createIndex({ read: 1 });
-app.notifications.createIndex({ createdAt: 1 });
-app.notifications.createIndex({ recipient: 1, read: 1, createdAt: -1 });
-app.users.createIndex({ email: 1 }, { unique: true });
-'
-```
-
-Before creating the unique email index on an existing database, check for
-case-insensitive duplicates:
-
-```bash
-mongosh "$STAGING_MONGO_URI" --eval '
-db.getSiblingDB("campusgigs_staging").users.aggregate([
-  { $group: { _id: { $toLower: "$email" }, n: { $sum: 1 } } },
-  { $match: { n: { $gt: 1 } } }
-]);
-'
-```
-
-Resolve any duplicates manually; do not delete data automatically.
-
-Verify:
-
-```bash
-mongosh "$STAGING_MONGO_URI" --eval '
-const app = db.getSiblingDB("campusgigs_staging");
-printjson(app.tasks.getIndexes().map(i => i.name));
-printjson(app.notifications.getIndexes().map(i => i.name));
-printjson(app.users.getIndexes().map(i => ({ name: i.name, unique: !!i.unique })));
-'
-```
-
-Expected: `_id_` plus the indexes above (names are the concatenated key
-pattern, e.g. `status_1_createdAt_-1`), and `email_1` with `unique: true`.
-
-Do **not** run `dropIndexes()` or `syncIndexes()` against a database that holds
-shared data without reviewing what would be removed. `syncIndexes()` drops
-indexes that are not declared in the schema.
-
-### Document compatibility
-
-The schemas only require fields the application has always written; there are
-no migrations or backfills. Read-only checks (all should return `0`):
-
-```bash
-mongosh "$STAGING_MONGO_URI" --eval '
-const app = db.getSiblingDB("campusgigs_staging");
-print("invalid task status:", app.tasks.countDocuments({ status: { $nin: ["open","accepted","submitted","completed","cancelled"] } }));
-print("tasks without creator:", app.tasks.countDocuments({ createdBy: { $exists: false } }));
-print("tasks without title:", app.tasks.countDocuments({ title: { $exists: false } }));
-print("invalid notification type:", app.notifications.countDocuments({ type: { $nin: ["task_accepted","task_submitted","task_completed","task_cancelled","review_received","general"] } }));
-print("notifications without recipient:", app.notifications.countDocuments({ recipient: { $exists: false } }));
-'
-```
+For a local rehearsal with a copy of legacy MongoDB data, follow the importer instructions in the backend README. The importer accepts only loopback URLs with dedicated migration database names.
 
 ## 7. ChromaDB ingestion and persistence
 
@@ -262,7 +183,7 @@ print("notifications without recipient:", app.notifications.countDocuments({ rec
 
 | Service | Path | Expected |
 | --- | --- | --- |
-| API | `GET /health` | `200 {"status":"ok"}`; the server listens only after MongoDB connects |
+| API | `GET /health` | `200 {"status":"ok"}`; the server listens only after PostgreSQL connects |
 | AI service | `GET /health` | `200 {"status":"ok"}` (does not verify embeddings or Gemini) |
 | Frontend | `/` | `200` and the SPA shell |
 
@@ -272,7 +193,7 @@ marketplace.
 
 ## 10. Verification
 
-Local automated end-to-end check (disposable local MongoDB only; never point
+Local automated end-to-end check (disposable local PostgreSQL only; never point
 it at staging or production):
 
 ```bash
@@ -280,10 +201,9 @@ cd backend
 npm run test:e2e
 ```
 
-It boots the real API entrypoint on a throwaway `campusgigs_e2e_staging_*`
-database and covers registration, login, task creation, acceptance, submission,
+It boots the real API entrypoint on a throwaway PostgreSQL schema and covers registration, login, task creation, acceptance, submission,
 poster confirmation, realtime notifications, persistence, privacy, token expiry,
-and pagination limits; the database is dropped afterwards.
+and pagination limits; the schema is dropped afterwards.
 
 Staging smoke checklist (disposable accounts):
 
@@ -302,8 +222,7 @@ Staging smoke checklist (disposable accounts):
 
 ## 11. Rollback
 
-1. Redeploy the previous release of the affected service. There are no schema
-   migrations to reverse; new indexes are additive and older code ignores them.
+1. For a database cutover rollback, stop writes before switching back. Restore the previous MongoDB-backed release and its pre-cutover database snapshot or connection. Preserve the PostgreSQL database and reconcile any writes accepted after cutover before reopening traffic. Keep JWT and service-token secrets consistent.
 2. Restore the frontend build to the previous `dist/` artifact.
 3. Keep the `chroma_db/` volume across rollbacks; restore its snapshot if the
    knowledge base or embedding model changed.
