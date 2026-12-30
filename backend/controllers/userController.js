@@ -1,6 +1,5 @@
-import Review from "../models/Review.js";
-import Task from "../models/Task.js";
-import User from "../models/User.js";
+import { db } from "../config/db.js";
+import { newestFirst } from "../utils/records.js";
 import { autoConfirmStaleTasks } from "../services/taskLifecycle.js";
 
 const getUserProfile = async (req, res, next) => {
@@ -9,7 +8,7 @@ const getUserProfile = async (req, res, next) => {
 
         const { id } = req.params;
 
-        const user = await User.findById(id).select("name createdAt ratingSum ratingCount");
+        const user = await db.user.findUnique({ where: { id } });
 
         if (!user) {
             return res.status(404).json({
@@ -18,14 +17,11 @@ const getUserProfile = async (req, res, next) => {
         }
 
         const [completedTasks, reviews] = await Promise.all([
-            Task.countDocuments({
-                assignedTo: user._id,
-                status: "completed"
-            }),
-            Review.find({ reviewee: user._id })
-                .sort({ createdAt: -1, _id: -1 })
-                .limit(10)
-                .populate("reviewer", "name")
+            db.task.count({ where: { assignedToId: user.id, status: "completed" } }),
+            db.review.findMany({
+                where: { revieweeId: user.id }, orderBy: newestFirst, take: 10,
+                include: { reviewer: { select: { id: true, name: true } } }
+            })
         ]);
 
         const average = user.ratingCount
@@ -35,7 +31,7 @@ const getUserProfile = async (req, res, next) => {
         res.status(200).json({
             message: "Profile fetched successfully",
             profile: {
-                _id: user._id,
+                _id: user.id,
                 name: user.name,
                 joinedAt: user.createdAt,
                 completedTasks,
@@ -44,12 +40,12 @@ const getUserProfile = async (req, res, next) => {
                     count: user.ratingCount
                 },
                 reviews: reviews.map((review) => ({
-                    _id: review._id,
+                    _id: review.id,
                     rating: review.rating,
-                    comment: review.comment,
+                    comment: review.comment ?? undefined,
                     createdAt: review.createdAt,
                     reviewer: review.reviewer
-                        ? { _id: review.reviewer._id, name: review.reviewer.name }
+                        ? { _id: review.reviewer.id, name: review.reviewer.name }
                         : null
                 }))
             }

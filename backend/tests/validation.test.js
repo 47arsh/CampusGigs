@@ -1,7 +1,6 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import jwt from "jsonwebtoken";
-import User from "../models/User.js";
 import {
     connectTestDb,
     disconnectTestDb,
@@ -13,17 +12,13 @@ import {
 
 describe("request validation", () => {
     let testServer;
-    let registeredEmail;
 
     before(async () => {
-        await connectTestDb("campusgigs_test_validation");
+        await connectTestDb();
         testServer = await startTestServer();
     });
 
     after(async () => {
-        if (registeredEmail) {
-            await User.deleteMany({ email: registeredEmail });
-        }
         await testServer?.close();
         await disconnectTestDb();
     });
@@ -122,7 +117,7 @@ describe("request validation", () => {
     });
 
     it("registers, then logs in, with validated payloads", async () => {
-        registeredEmail = uniqueEmail("validation-user");
+        const registeredEmail = uniqueEmail("validation-user");
         const password = "correct-horse";
 
         const registration = await jsonRequest(testServer.baseUrl, "/api/auth/register", {

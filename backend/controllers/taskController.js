@@ -1,29 +1,23 @@
-import mongoose from "mongoose";
-import Task from "../models/Task.js";
-import User from "../models/User.js";
-import Review from "../models/Review.js";
+import { db } from "../config/db.js";
+import { newId, newestFirst, taskResponse } from "../utils/records.js";
 import { createAndEmitNotification } from "../services/notificationService.js";
 import { autoConfirmStaleTasks } from "../services/taskLifecycle.js";
 import { paginationMeta } from "../utils/pagination.js";
 
+const participantName = { select: { id: true, name: true } };
+const browseParticipants = {
+    createdBy: { select: { id: true, name: true, ratingSum: true, ratingCount: true } },
+    assignedTo: participantName
+};
+
 const attachReviewState = async (tasks, userId) => {
-    if (!tasks.length) {
-        return tasks;
-    }
-
-    const reviews = await Review.find({
-        task: mongoose.trusted({ $in: tasks.map((task) => task._id) }),
-        reviewer: userId
-    }).select("task");
-
-    const reviewedTaskIds = new Set(
-        reviews.map((review) => review.task.toString())
-    );
-
-    return tasks.map((task) => ({
-        ...task.toObject(),
-        reviewedByMe: reviewedTaskIds.has(task._id.toString())
-    }));
+    if (!tasks.length) return [];
+    const reviews = await db.review.findMany({
+        where: { taskId: { in: tasks.map(({ id }) => id) }, reviewerId: userId },
+        select: { taskId: true }
+    });
+    const reviewed = new Set(reviews.map(({ taskId }) => taskId));
+    return tasks.map((task) => ({ ...taskResponse(task), reviewedByMe: reviewed.has(task.id) }));
 };
 
 const createTask = async (req, res , next) => {
@@ -37,19 +31,20 @@ const createTask = async (req, res , next) => {
             deadline
         } = req.body;
 
-        const newTask = await Task.create({
+        const newTask = await db.task.create({ data: {
+            id: newId(),
             title,
             description,
             reward,
             pickupLocation,
             dropLocation,
             deadline,
-            createdBy: req.user.userId
-        });
+            createdById: req.user.userId
+        } });
 
         res.status(201).json({
             message: "Task created successfully",
-            task: newTask
+            task: taskResponse(newTask)
         });
 
     } catch (error) {
@@ -69,28 +64,23 @@ const updateTask = async (req, res, next) => {
             }
         }
 
-        const updatedTask = await Task.findOneAndUpdate(
-            {
-                _id: taskId,
-                createdBy: userId,
+        const [updatedTask] = await db.task.updateManyAndReturn({
+            where: {
+                id: taskId,
+                createdById: userId,
                 status: "open"
             },
-            {
-                $set: changes
-            },
-            {
-                returnDocument: "after"
-            }
-        );
+            data: changes
+        });
 
         if (updatedTask) {
             return res.status(200).json({
                 message: "Task updated successfully",
-                task: updatedTask
+                task: taskResponse(updatedTask)
             });
         }
 
-        const task = await Task.findById(taskId).select("createdBy status");
+        const task = await db.task.findUnique({ where: { id: taskId }, select: { createdById: true, status: true } });
 
         if (!task) {
             return res.status(404).json({
@@ -98,7 +88,7 @@ const updateTask = async (req, res, next) => {
             });
         }
 
-        if (task.createdBy.toString() !== userId) {
+        if (task.createdById !== userId) {
             return res.status(403).json({
                 message: "You are not authorized to edit this task"
             });
@@ -120,62 +110,27 @@ const getTasks = async (req, res, next) => {
 
         const skip = (page - 1) * limit;
 
-        const filter = {
-            status
-        };
-
-        // Expired open tasks stay readable from my-lists but drop out of browse.
+        const filters = [{ status }];
         if (status === "open") {
-            filter.$or = mongoose.trusted([
-                { deadline: null },
-                { deadline: mongoose.trusted({ $gt: new Date() }) }
-            ]);
+            filters.push({ OR: [{ deadline: null }, { deadline: { gt: new Date() } }] });
         }
-
         if (search) {
-            const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-            const pattern = new RegExp(escapedSearch, "i");
-            const searchFilter = {
-                $or: mongoose.trusted(["title", "description", "pickupLocation", "dropLocation"]
-                    .map((field) => ({ [field]: pattern })))
-            };
-
-            if (filter.$or) {
-                filter.$and = mongoose.trusted([{ $or: filter.$or }, searchFilter]);
-                delete filter.$or;
-            } else {
-                filter.$or = searchFilter.$or;
-            }
+            const literal = search.replace(/[\\%_]/g, "\\$&");
+            filters.push({ OR: ["title", "description", "pickupLocation", "dropLocation"]
+                .map((field) => ({ [field]: { contains: literal, mode: "insensitive" } })) });
         }
-
         if (minReward !== undefined || maxReward !== undefined) {
-            const rewardFilter = {};
-
-            if (minReward !== undefined) {
-                rewardFilter.$gte = minReward;
-            }
-
-            if (maxReward !== undefined) {
-                rewardFilter.$lte = maxReward;
-            }
-
-            filter.reward = mongoose.trusted(rewardFilter);
+            filters.push({ reward: { gte: minReward, lte: maxReward } });
         }
-
+        const where = { AND: filters };
         const [tasks, totalTasks] = await Promise.all([
-            Task.find(filter)
-                .sort({ createdAt: -1, _id: -1 })
-                .skip(skip)
-                .limit(limit)
-                .populate("createdBy", "name ratingSum ratingCount")
-                .populate("assignedTo", "name"),
-
-            Task.countDocuments(filter)
+            db.task.findMany({ where, orderBy: newestFirst, skip, take: limit, include: browseParticipants }),
+            db.task.count({ where })
         ]);
 
         res.status(200).json({
             message: "Tasks fetched successfully",
-            tasks,
+            tasks: tasks.map(taskResponse),
             pagination: paginationMeta({
                 page,
                 limit,
@@ -194,8 +149,7 @@ const getTaskById = async (req, res , next) => {
 
         const { id } = req.params;
 
-        const task = await Task.findById(id).populate("createdBy", "name")
-                                            .populate("assignedTo", "name");
+        const task = await db.task.findUnique({ where: { id }, include: { createdBy: participantName, assignedTo: participantName } });
 
         if (!task) {
             return res.status(404).json({
@@ -205,7 +159,7 @@ const getTaskById = async (req, res , next) => {
 
         res.status(200).json({
             message: "Task fetched successfully",
-            task
+            task: taskResponse(task)
         });
     } catch (error) {
         next(error);
@@ -217,20 +171,18 @@ const acceptTask = async (req, res , next) => {
         const taskId = req.params.id;
         const userId = req.user.userId;
         // Conditional update so concurrent acceptances cannot both succeed.
-        const updatedTask = await Task.findOneAndUpdate(
-            {
-                _id: taskId,
+        const [updatedTask] = await db.task.updateManyAndReturn({
+            where: {
+                id: taskId,
                 status: "open",
-                createdBy: mongoose.trusted({ $ne: userId }) // the poster cannot accept their own task
+                createdById: { not: userId },
+                OR: [{ deadline: null }, { deadline: { gt: new Date() } }]
             },
-            {
+            data: {
                 status: "accepted",
-                assignedTo: userId
-            },
-            {
-                returnDocument: "after"
+                assignedToId: userId
             }
-        );
+        });
 
         if (!updatedTask) {
             return res.status(400).json({
@@ -238,18 +190,18 @@ const acceptTask = async (req, res , next) => {
             });
         }
 
-        const acceptingUser = await User.findById(userId).select("name");
+        const acceptingUser = await db.user.findUnique({ where: { id: userId }, select: { name: true } });
         await createAndEmitNotification({
-            recipient: updatedTask.createdBy,
+            recipient: updatedTask.createdById,
             type: "task_accepted",
             message: `${acceptingUser?.name || "A student"} accepted your task.`,
-            task: updatedTask._id,
+            task: updatedTask.id,
             io: req.app.get("io")
         });
 
         res.status(200).json({
             message: "Task accepted successfully",
-            task: updatedTask
+            task: taskResponse(updatedTask)
         });
 
     } catch (error) {
@@ -262,15 +214,16 @@ const submitTask = async (req, res, next) => {
         const taskId = req.params.id;
         const userId = req.user.userId;
 
-        const updatedTask = await Task.findOneAndUpdate({
-            _id: taskId,
-            status: "accepted",
-            assignedTo: userId
-        }, {
-            status: "submitted",
-            submittedAt: new Date()
-        }, {
-            returnDocument: "after"
+        const [updatedTask] = await db.task.updateManyAndReturn({
+            where: {
+                id: taskId,
+                status: "accepted",
+                assignedToId: userId
+            },
+            data: {
+                status: "submitted",
+                submittedAt: new Date()
+            }
         });
 
         if (!updatedTask) {
@@ -279,18 +232,18 @@ const submitTask = async (req, res, next) => {
             });
         }
 
-        const submittingUser = await User.findById(userId).select("name");
+        const submittingUser = await db.user.findUnique({ where: { id: userId }, select: { name: true } });
         await createAndEmitNotification({
-            recipient: updatedTask.createdBy,
+            recipient: updatedTask.createdById,
             type: "task_submitted",
             message: `${submittingUser?.name || "A student"} submitted the task "${updatedTask.title}" for your confirmation.`,
-            task: updatedTask._id,
+            task: updatedTask.id,
             io: req.app.get("io")
         });
 
         res.status(200).json({
             message: "Task submitted for confirmation",
-            task: updatedTask
+            task: taskResponse(updatedTask)
         });
     }
     catch(error){
@@ -303,14 +256,15 @@ const confirmTask = async (req, res, next) => {
         const taskId = req.params.id;
         const userId = req.user.userId;
 
-        const updatedTask = await Task.findOneAndUpdate({
-            _id: taskId,
-            status: "submitted",
-            createdBy: userId
-        }, {
-            status: "completed"
-        }, {
-            returnDocument: "after"
+        const [updatedTask] = await db.task.updateManyAndReturn({
+            where: {
+                id: taskId,
+                status: "submitted",
+                createdById: userId
+            },
+            data: {
+                status: "completed"
+            }
         });
 
         if (!updatedTask) {
@@ -319,19 +273,19 @@ const confirmTask = async (req, res, next) => {
             });
         }
 
-        if (updatedTask.assignedTo) {
+        if (updatedTask.assignedToId) {
             await createAndEmitNotification({
-                recipient: updatedTask.assignedTo,
+                recipient: updatedTask.assignedToId,
                 type: "task_completed",
                 message: `The poster confirmed the task "${updatedTask.title}" as completed.`,
-                task: updatedTask._id,
+                task: updatedTask.id,
                 io: req.app.get("io")
             });
         }
 
         res.status(200).json({
             message: "Task confirmed as completed",
-            task: updatedTask
+            task: taskResponse(updatedTask)
         });
     }
     catch(error){
@@ -346,39 +300,36 @@ const cancelTask = async(req,res , next) => {
         const reason = req.body?.reason;
 
         // Atomic guard: the poster can cancel a task until work is submitted.
-        const cancelledTask = await Task.findOneAndUpdate(
-            {
-                _id: taskId,
-                createdBy: userId,
-                status: mongoose.trusted({ $in: ["open", "accepted"] })
+        const [cancelledTask] = await db.task.updateManyAndReturn({
+            where: {
+                id: taskId,
+                createdById: userId,
+                status: { in: ["open", "accepted"] }
             },
-            {
+            data: {
                 status: "cancelled",
                 ...(reason ? { cancelReason: reason } : {})
-            },
-            {
-                returnDocument: "after"
             }
-        );
+        });
 
         if (cancelledTask) {
-            if (cancelledTask.assignedTo) {
+            if (cancelledTask.assignedToId) {
                 await createAndEmitNotification({
-                    recipient: cancelledTask.assignedTo,
+                    recipient: cancelledTask.assignedToId,
                     type: "task_cancelled",
                     message: `The poster cancelled the task "${cancelledTask.title}"${reason ? ` — reason: ${reason}` : "."}`,
-                    task: cancelledTask._id,
+                    task: cancelledTask.id,
                     io: req.app.get("io")
                 });
             }
 
             return res.status(200).json({
                 message: "Task cancelled successfully",
-                task: cancelledTask
+                task: taskResponse(cancelledTask)
             });
         }
 
-        const task = await Task.findById(taskId).select("createdBy status");
+        const task = await db.task.findUnique({ where: { id: taskId }, select: { createdById: true, status: true } });
 
         if(!task){
             return res.status(404).json({
@@ -386,7 +337,7 @@ const cancelTask = async(req,res , next) => {
             });
         }
 
-        if(userId !== task.createdBy.toString()){
+        if(userId !== task.createdById){
             return res.status(403).json({
                 message: "You are not authorized to cancel this task"
             });
@@ -422,16 +373,11 @@ const getMyPostedTasks = async (req,res , next) => {
 
         const userId = req.user.userId;
         const { page, limit } = req.query;
-        const filter = { createdBy: userId };
+        const where = { createdById: userId };
 
         const [tasks, totalTasks] = await Promise.all([
-            Task.find(filter)
-                .sort({ createdAt: -1, _id: -1 })
-                .skip((page - 1) * limit)
-                .limit(limit)
-                .populate("createdBy", "name ratingSum ratingCount")
-                .populate("assignedTo", "name"),
-            Task.countDocuments(filter)
+            db.task.findMany({ where, orderBy: newestFirst, skip: (page - 1) * limit, take: limit, include: browseParticipants }),
+            db.task.count({ where })
         ]);
 
         const tasksWithReviewState = await attachReviewState(tasks, userId);
@@ -458,15 +404,11 @@ const getMyAcceptedTasks = async (req,res , next) => {
 
         const userId = req.user.userId;
         const { page, limit } = req.query;
-        const filter = { assignedTo: userId };
+        const where = { assignedToId: userId };
 
         const [tasks, totalTasks] = await Promise.all([
-            Task.find(filter)
-                .sort({ createdAt: -1, _id: -1 })
-                .skip((page - 1) * limit)
-                .limit(limit)
-                .populate("createdBy", "name email ratingSum ratingCount"),
-            Task.countDocuments(filter)
+            db.task.findMany({ where, orderBy: newestFirst, skip: (page - 1) * limit, take: limit, include: { createdBy: { select: { ...browseParticipants.createdBy.select, email: true } } } }),
+            db.task.count({ where })
         ]);
 
         const tasksWithReviewState = await attachReviewState(tasks, userId);

@@ -1,13 +1,14 @@
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { env } from "../config/env.js";
-import User from "../models/User.js";
+import { db } from "../config/db.js";
+import { newId, withPublicId } from "../utils/records.js";
 
 const registerUser = async (req, res, next) => {
     try {
         const { name, email, password } = req.body;
 
-        const user = await User.findOne({ email });
+        const user = await db.user.findUnique({ where: { email: email.toLowerCase() } });
 
         if (user) {
             return res.status(409).json({
@@ -17,16 +18,12 @@ const registerUser = async (req, res, next) => {
 
         const hashedPassword = await bcrypt.hash(password, 10);
 
-        const newUser = await User.create({
-            name,
-            email,
-            password: hashedPassword
-        });
+        const newUser = await db.user.create({ data: { id: newId(), name, email: email.toLowerCase(), password: hashedPassword } });
 
         res.status(201).json({
             message: "User registered successfully",
             user: {
-                _id: newUser._id,
+                _id: newUser.id,
                 name: newUser.name,
                 email: newUser.email
             }
@@ -41,7 +38,7 @@ const loginUser = async (req, res, next) => {
     try {
         const { email, password } = req.body;
 
-        const user = await User.findOne({ email });
+        const user = await db.user.findUnique({ where: { email: email.toLowerCase() } });
 
         if (!user) {
             return res.status(401).json({
@@ -61,7 +58,7 @@ const loginUser = async (req, res, next) => {
         }
 
         const token = jwt.sign(
-            { userId: user._id.toString() },
+            { userId: user.id },
             env.JWT_SECRET,
             { expiresIn: "1h", algorithm: "HS256" }
         );
@@ -78,7 +75,7 @@ const loginUser = async (req, res, next) => {
 
 const getCurrentUser = async (req, res, next) => {
     try {
-        const user = await User.findById(req.user.userId).select("name email");
+        const user = await db.user.findUnique({ where: { id: req.user.userId }, select: { id: true, name: true, email: true } });
 
         if (!user) {
             return res.status(401).json({
@@ -86,7 +83,7 @@ const getCurrentUser = async (req, res, next) => {
             });
         }
 
-        res.status(200).json({ user });
+        res.status(200).json({ user: withPublicId(user) });
     } catch (error) {
         next(error);
     }

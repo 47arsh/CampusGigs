@@ -8,7 +8,7 @@ const envSchema = z.object({
         .min(1, "PORT must be between 1 and 65535")
         .max(65535, "PORT must be between 1 and 65535")
         .default(3000),
-    MONGO_URI: z.string().trim().min(1, "MONGO_URI is required"),
+    DATABASE_URL: z.url().refine((value) => /^postgres(?:ql)?:\/\//.test(value), "DATABASE_URL must use PostgreSQL"),
     JWT_SECRET: z.string().min(1, "JWT_SECRET is required"),
     CORS_ORIGINS: z.string().trim().optional(),
     AI_SERVICE_URL: z.url("AI_SERVICE_URL must be a valid URL").optional(),

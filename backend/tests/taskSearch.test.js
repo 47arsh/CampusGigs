@@ -1,8 +1,6 @@
+import { Task, User } from "./helpers/fixtures.js";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import mongoose from "mongoose";
-import Task from "../models/Task.js";
-import User from "../models/User.js";
 import {
     connectTestDb,
     disconnectTestDb,
@@ -11,15 +9,13 @@ import {
     uniqueEmail
 } from "./helpers/testApp.js";
 
-mongoose.set("sanitizeFilter", true);
-
 describe("public task search", () => {
     let server;
     let user;
     let tasks;
 
     before(async () => {
-        await connectTestDb("campusgigs_test_task_search");
+        await connectTestDb();
         server = await startTestServer();
         user = await User.create({
             name: "Search User",
@@ -41,21 +37,14 @@ describe("public task search", () => {
             { ...defaults, pickupLocation: "Main Library" },
             { ...defaults, dropLocation: "Science Library" },
             { ...defaults, title: "Library past deadline", deadline: new Date(0) },
-            { ...defaults, title: "Pick up package marked .*(" },
+            { ...defaults, title: "Pick up package marked .*( %_" },
             defaults
         ]);
     });
 
     after(async () => {
-        try {
-            if (user) {
-                await Task.deleteMany({ createdBy: user._id });
-                await User.deleteOne({ _id: user._id });
-            }
-        } finally {
-            await server?.close();
-            await disconnectTestDb();
-        }
+        await server?.close();
+        await disconnectTestDb();
     });
 
     const browse = (query = {}) =>
@@ -80,6 +69,12 @@ describe("public task search", () => {
 
     it("matches regex metacharacters literally", async () => {
         const response = await browse({ search: ".*(" });
+        assert.equal(response.status, 200);
+        assert.deepEqual(ids(response), expectedIds([5]));
+    });
+
+    it("matches PostgreSQL wildcard characters literally", async () => {
+        const response = await browse({ search: "%_" });
         assert.equal(response.status, 200);
         assert.deepEqual(ids(response), expectedIds([5]));
     });

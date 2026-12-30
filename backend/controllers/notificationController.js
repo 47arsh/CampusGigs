@@ -1,22 +1,20 @@
-import Notification from "../models/Notification.js";
+import { db } from "../config/db.js";
+import { newestFirst, notificationResponse } from "../utils/records.js";
 import { paginationMeta } from "../utils/pagination.js";
 
 const getNotifications = async (req, res, next) => {
     try {
         const { page, limit } = req.query;
-        const filter = { recipient: req.user.userId };
+        const where = { recipientId: req.user.userId };
 
         const [notifications, totalNotifications] = await Promise.all([
-            Notification.find(filter)
-                .sort({ createdAt: -1, _id: -1 })
-                .skip((page - 1) * limit)
-                .limit(limit),
-            Notification.countDocuments(filter)
+            db.notification.findMany({ where, orderBy: newestFirst, skip: (page - 1) * limit, take: limit }),
+            db.notification.count({ where })
         ]);
 
         res.status(200).json({
             message: "Notifications fetched successfully",
-            notifications,
+            notifications: notifications.map(notificationResponse),
             pagination: paginationMeta({
                 page,
                 limit,
@@ -33,18 +31,9 @@ const markNotificationAsRead = async (req, res, next) => {
     try {
         const { id } = req.params;
 
-        const notification = await Notification.findOneAndUpdate(
-            {
-                _id: id,
-                recipient: req.user.userId
-            },
-            {
-                read: true
-            },
-            {
-                returnDocument: "after"
-            }
-        );
+        const [notification] = await db.notification.updateManyAndReturn({
+            where: { id, recipientId: req.user.userId }, data: { read: true }
+        });
 
         if (!notification) {
             return res.status(404).json({
@@ -54,7 +43,7 @@ const markNotificationAsRead = async (req, res, next) => {
 
         res.status(200).json({
             message: "Notification marked as read",
-            notification
+            notification: notificationResponse(notification)
         });
     } catch (error) {
         next(error);

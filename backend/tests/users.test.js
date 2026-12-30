@@ -1,8 +1,7 @@
+import { newId } from "../utils/records.js";
+import { Task, User } from "./helpers/fixtures.js";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import mongoose from "mongoose";
-import Task from "../models/Task.js";
-import User from "../models/User.js";
 import {
     connectTestDb,
     disconnectTestDb,
@@ -13,12 +12,12 @@ import {
 
 describe("public user profiles", () => {
     let testServer;
+    let taskIds;
     let creator;
     let worker;
-    let taskIds = [];
 
     before(async () => {
-        await connectTestDb("campusgigs_test_users");
+        await connectTestDb();
         testServer = await startTestServer();
 
         [creator, worker] = await User.create([
@@ -56,14 +55,10 @@ describe("public user profiles", () => {
                 createdBy: creator._id
             }
         ]);
-        taskIds = tasks.map((task) => task._id);
+        taskIds = tasks.map(({ _id }) => _id);
     });
 
     after(async () => {
-        if (taskIds.length) {
-            await Task.deleteMany({ _id: { $in: taskIds } });
-        }
-        await User.deleteMany({ _id: { $in: [creator._id, worker._id] } });
         await testServer?.close();
         await disconnectTestDb();
     });
@@ -98,7 +93,7 @@ describe("public user profiles", () => {
     it("reports an unknown user as not found", async () => {
         const response = await jsonRequest(
             testServer.baseUrl,
-            `/api/users/${new mongoose.Types.ObjectId()}/profile`
+            `/api/users/${newId()}/profile`
         );
 
         assert.equal(response.status, 404);

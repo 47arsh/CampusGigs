@@ -74,10 +74,15 @@ class RAGService:
             }
 
         prompt = self.build_prompt(question, results)
+        model = os.getenv("GEMINI_GENERATION_MODEL", "gemini-3.6-flash")
+        thinking = {"thinking_level": "low"} if model.removeprefix("models/").startswith("gemini-3") else {}
         llm = ChatGoogleGenerativeAI(
-            model=os.getenv("GEMINI_GENERATION_MODEL", "gemini-3.6-flash"),
+            model=model,
             api_key=os.getenv("GEMINI_API_KEY"),
             temperature=0,
+            timeout=30,
+            max_retries=1,  # Includes the original request.
+            **thinking,
         )
         response = llm.invoke(prompt)
         content = getattr(response, "content", response)

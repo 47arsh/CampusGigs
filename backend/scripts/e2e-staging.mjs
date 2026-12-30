@@ -1,19 +1,17 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import mongoose from "mongoose";
+import { disposableDatabase } from "./test-database.mjs";
 import { io } from "socket.io-client";
 import jwt from "jsonwebtoken";
 
 // Staging-style end-to-end check. It boots the real server entrypoint against a
-// throwaway local database, exercises the full task lifecycle over HTTP and
-// Socket.IO, and drops the database afterwards.
+// throwaway local PostgreSQL schema, exercises the full task lifecycle over HTTP and
+// Socket.IO, and drops the schema afterwards.
 // Never point this at a shared or production database.
 
 const PORT = Number(process.env.E2E_PORT || 3105);
 const BASE_URL = `http://127.0.0.1:${PORT}`;
-const MONGO_BASE = process.env.E2E_MONGO_URI || "mongodb://127.0.0.1:27017";
-const DB_PREFIX = "campusgigs_e2e_staging_";
-const DB_NAME = `${DB_PREFIX}${Date.now().toString(36)}`;
+const database = disposableDatabase(process.env.E2E_DATABASE_URL || process.env.TEST_DATABASE_URL);
 const JWT_SECRET = "e2e-staging-run-secret-not-used-in-production";
 const RUN_ID = Date.now().toString(36);
 
@@ -23,7 +21,7 @@ let serverProcess;
 function check(name, condition, detail = "") {
     results.push({ name, ok: Boolean(condition), detail });
     const mark = condition ? "PASS" : "FAIL";
-    console.log(`  [${mark}] ${name}${condition || !detail ? "" : ` — ${detail}`}`);
+    console.log(`  [${mark}] ${name}${condition || !detail ? "" : ` â€” ${detail}`}`);
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -90,13 +88,14 @@ async function waitForEvent(events, predicate, timeoutMs = 5_000) {
 }
 
 async function main() {
+    await database.migrate();
     serverProcess = spawn(process.execPath, ["server.js"], {
         cwd: fileURLToPath(new URL("..", import.meta.url)),
         env: {
             ...process.env,
             NODE_ENV: "development",
             PORT: String(PORT),
-            MONGO_URI: `${MONGO_BASE}/${DB_NAME}`,
+            DATABASE_URL: database.url,
             JWT_SECRET,
             CORS_ORIGINS: "http://localhost:5173",
             AI_SERVICE_URL: "",
@@ -115,13 +114,13 @@ async function main() {
     });
 
     await waitForServer();
-    console.log(`\nServer ready on ${BASE_URL} (db ${DB_NAME})\n`);
+    console.log(`\nServer ready on ${BASE_URL}\n`);
 
     const emailA = `e2e-a-${RUN_ID}@students.example.test`;
     const emailB = `e2e-b-${RUN_ID}@students.example.test`;
     const password = "staging-pass-123";
 
-    // 1–2. Register both accounts.
+    // 1â€“2. Register both accounts.
     const registerA = await request("/api/auth/register", {
         method: "POST",
         body: json({ name: "E2E Owner", email: emailA, password }),
@@ -183,7 +182,7 @@ async function main() {
     const editEmpty = await request(`/api/tasks/${taskId}`, { method: "PATCH", token: tokenA, body: json({}) });
     check("editing with no fields is rejected", editEmpty.status === 400, `status ${editEmpty.status}`);
 
-    // 5–6. Connect A's socket, then log in as B and accept.
+    // 5â€“6. Connect A's socket, then log in as B and accept.
     const socketA = await connectSocket(tokenA);
     check("account A connects to Socket.IO", !socketA.error, socketA.error || "");
 
@@ -237,7 +236,7 @@ async function main() {
         `status ${acceptedList.status}`,
     );
 
-    // 9–10. B submits; A is asked to confirm, then confirms.
+    // 9â€“10. B submits; A is asked to confirm, then confirms.
     const submit = await request(`/api/tasks/${taskId}/submit`, { method: "PATCH", token: tokenB });
     check(
         "account B submits the task for confirmation",
@@ -467,15 +466,11 @@ try {
         if (serverProcess.exitCode === null) serverProcess.kill("SIGKILL");
     }
 
-    if (DB_NAME.startsWith(DB_PREFIX)) {
-        try {
-            await mongoose.connect(`${MONGO_BASE}/${DB_NAME}`, { serverSelectionTimeoutMS: 5_000 });
-            await mongoose.connection.dropDatabase();
-            await mongoose.disconnect();
-        } catch (error) {
-            console.error(`Cleanup warning: could not drop ${DB_NAME}: ${error.message}`);
-            results.push({ name: "database cleanup", ok: false, detail: error.message });
-        }
+    try {
+        await database.drop();
+    } catch (error) {
+        console.error("Could not clean up the disposable PostgreSQL schema:", error.message);
+        results.push({ name: "database cleanup", ok: false, detail: error.message });
     }
 
     const failed = results.filter((result) => !result.ok);

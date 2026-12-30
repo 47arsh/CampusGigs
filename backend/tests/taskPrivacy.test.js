@@ -1,7 +1,6 @@
+import { Task, User } from "./helpers/fixtures.js";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import Task from "../models/Task.js";
-import User from "../models/User.js";
 import {
     connectTestDb,
     disconnectTestDb,
@@ -12,18 +11,16 @@ import {
 
 describe("task privacy", () => {
     let testServer;
-    let userIds = [];
     let taskId;
 
     before(async () => {
-        await connectTestDb("campusgigs_test_privacy");
+        await connectTestDb();
         testServer = await startTestServer();
 
         const [creator, worker] = await User.create([
             { name: "Privacy Creator", email: uniqueEmail("privacy-creator"), password: "test-password-hash" },
             { name: "Privacy Worker", email: uniqueEmail("privacy-worker"), password: "test-password-hash" }
         ]);
-        userIds = [creator._id, worker._id];
 
         const task = await Task.create({
             title: "Privacy test task",
@@ -39,12 +36,6 @@ describe("task privacy", () => {
     });
 
     after(async () => {
-        if (taskId) {
-            await Task.deleteOne({ _id: taskId });
-        }
-        if (userIds.length) {
-            await User.deleteMany({ _id: { $in: userIds } });
-        }
         await testServer?.close();
         await disconnectTestDb();
     });

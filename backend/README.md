@@ -11,17 +11,17 @@ Express 5 REST API and Socket.IO server for the CampusGigs campus marketplace. I
 | `npm test` | Run the `node:test` suite |
 | `npm run test:e2e` | End-to-end lifecycle check against a throwaway local database |
 
-Requires Node.js 20+ and a reachable MongoDB instance.
+Requires Node.js 20+ and a reachable PostgreSQL instance.
 
 ## Configuration
 
-Copy `.env.example` to `.env` and set at least `MONGO_URI` and `JWT_SECRET`. Configuration is validated at startup with Zod; the process exits with a readable error if a required value is missing or malformed.
+Copy `.env.example` to `.env` and set at least `DATABASE_URL` and `JWT_SECRET`. Configuration is validated at startup with Zod; the process exits with a readable error if a required value is missing or malformed.
 
 | Variable | Required | Notes |
 | --- | --- | --- |
 | `NODE_ENV` | no | `development` (default), `test`, `production` |
 | `PORT` | no | Defaults to `3000` |
-| `MONGO_URI` | yes | MongoDB connection string |
+| `DATABASE_URL` | yes | PostgreSQL connection string |
 | `JWT_SECRET` | yes | 32+ random characters; production refuses to start below 32 |
 | `CORS_ORIGINS` | no | Comma-separated origins, defaults to `http://localhost:5173` |
 | `AI_SERVICE_URL` | no | Base URL of the FastAPI AI service |
@@ -29,7 +29,7 @@ Copy `.env.example` to `.env` and set at least `MONGO_URI` and `JWT_SECRET`. Con
 | `AI_AGENT_DAILY_LIMIT` | no | Valid agent requests per authenticated user per UTC day (default `20`) |
 | `TRUST_PROXY` | no | Trusted proxy hop count (`false` when directly exposed) |
 | `LOG_LEVEL` | no | `error` / `warn` / `info` / `debug` |
-| `TEST_MONGO_URI` | tests | Local MongoDB for the test suite |
+| `TEST_DATABASE_URL` | tests | Loopback PostgreSQL test database |
 
 Never commit `.env` or real secrets.
 
@@ -72,7 +72,7 @@ Call `POST /api/ai/agent` with the user's bearer token, up to ten messages, and 
 
 The proxy sends only `history`, `timezone`, and the configured service-to-service token to FastAPI. It returns `reply`, `tasks`, `draft`, and `sources`, with a 45-second upstream deadline. Configure matching values of `AI_SERVICE_TOKEN` in Express and FastAPI.
 
-The agent has its own per-IP allowance of 15 requests per minute per Express process. Valid requests admitted by that limiter count toward the daily user quota even if the AI service fails. MongoDB shares the daily quota across backend instances and expires old counters. Daily quota responses return `429` with `Retry-After` set to the time remaining until midnight UTC.
+The agent has its own per-IP allowance of 15 requests per minute per Express process. Valid requests admitted by that limiter count toward the daily user quota even if the AI service fails. PostgreSQL shares the daily quota across backend instances. Agent traffic clears expired counters. Daily quota responses return `429` with `Retry-After` set to the time remaining until midnight UTC.
 
 ### Task lifecycle
 
@@ -80,17 +80,54 @@ The agent has its own per-IP allowance of 15 requests per minute per Express pro
 
 ### Realtime notifications
 
-Task events persist a notification in MongoDB and emit it to the recipient's Socket.IO room (`user:<id>`). Socket connections authenticate with the same JWT and are rejected without a valid token.
+Task events persist a notification in PostgreSQL and emit it to the recipient's Socket.IO room (`user:<id>`). Socket connections authenticate with the same JWT and are rejected without a valid token.
 
 ## Testing
 
-`npm test` runs the suite with `node --test` against an isolated `campusgigs_test_*` database. The helper refuses Atlas or shared cluster URIs; point `TEST_MONGO_URI` at local MongoDB (default `mongodb://127.0.0.1:27017`). Never run the suite against production data.
+`npm test` runs against disposable schemas in the dedicated loopback database configured by `TEST_DATABASE_URL`. Create the `campusgigs_test` database and give the test role schema creation privileges. The helper rejects hosted URLs and database names outside the test namespace.
 
 Use `npm run test:e2e` for the local HTTP and Socket.IO lifecycle checks. Use the [staging verification checklist](../docs/staging-deployment.md#10-verification) to exercise agent search, draft editing and posting, and policy answers through the frontend.
 
 ## Operations
 
-* `GET /health` answers `{ "status": "ok" }`; the HTTP server only starts listening after MongoDB connects.
-* `SIGTERM`/`SIGINT` stop accepting connections, close Socket.IO, disconnect MongoDB, and exit; a 10-second timer forces exit if shutdown stalls.
-* Task indexes (`status + createdAt`, `createdBy + createdAt`, `assignedTo + createdAt`) are declared on the schema and built by the driver at startup. No manual migration is needed.
+### PostgreSQL migration rehearsal
+
+The API runs on PostgreSQL. The importer is a local rehearsal tool for copying legacy MongoDB data.
+
+From `backend/`, point `MIGRATION_MONGO_URI` at a quiescent local MongoDB copy and `DATABASE_URL` at a dedicated local PostgreSQL database. Both database names must begin with `campusgigs_migration_`.
+
+```bash
+npx prisma generate
+npx prisma migrate deploy
+node scripts/import-mongo.mjs
+node scripts/import-mongo.mjs --apply
+```
+
+The first import verifies rows and relationships inside a transaction and rolls it back. Apply commits the verified rows. Repeating apply against the same source preserves IDs and updates the same rows. The importer refuses a destination with unrelated rows and excludes expired quota counters. Keep the source copy unchanged during the rehearsal.
+
+### Schema and query behavior
+
+The schema links tasks to creators and assignees, reviews to tasks and participants, and notifications to recipients and optional tasks. Required relations use foreign keys. Existing hex IDs and timestamps are copied into PostgreSQL. The API serializers retain `_id` and the route-specific participant fields.
+
+Task acceptance uses a single conditional update equivalent to the following SQL. A returned row identifies the request that won the claim. An empty result keeps the existing unavailable-task response. Submit, confirm, cancel, and auto-confirm use the same pattern with their own predicates.
+
+```sql
+UPDATE "Task"
+SET "status" = 'accepted', "assignedToId" = $2, "updatedAt" = $3
+WHERE "id" = $1 AND "status" = 'open' AND "createdById" <> $2
+  AND ("deadline" IS NULL OR "deadline" > $3)
+RETURNING *;
+```
+
+Listing builds one filter for the page and total count. For open tasks it requires an unset or future deadline. Optional reward bounds are combined with an OR across `title`, `description`, `pickupLocation`, and `dropLocation` using parameterized `ILIKE` substring comparisons. The input escapes SQL wildcard characters. Rows sort by `createdAt DESC, id DESC` before applying limit and offset.
+
+Review creation and the rating increment share a transaction. The unique task/reviewer constraint rejects competing duplicate reviews with HTTP 409.
+
+### Prisma advisory triage
+
+Prisma 6.19.0 is pinned. Scoped npm overrides update the two affected dependencies of `@prisma/config` to `deepmerge-ts@8.0.3` and `effect@3.22.6`. Verify the pinned CLI and generated client together when changing these overrides. The MongoDB driver is a development dependency used by the legacy importer.
+
+* `GET /health` answers `{ "status": "ok" }`; the HTTP server only starts listening after PostgreSQL connects.
+* `SIGTERM`/`SIGINT` stop accepting connections, close Socket.IO, disconnect PostgreSQL, and exit; a 10-second timer forces exit if shutdown stalls.
+* Generate the Prisma client with `npx prisma generate` and apply `npx prisma migrate deploy` before starting the API.
 * `helmet` sets security headers; auth and AI endpoints are rate limited.

@@ -1,0 +1,110 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TaskStatus {
+  open
+  accepted
+  submitted
+  completed
+  cancelled
+}
+
+enum NotificationType {
+  task_accepted
+  task_submitted
+  task_completed
+  task_cancelled
+  review_received
+  general
+}
+
+model User {
+  id              String         @id @db.VarChar(24)
+  name            String
+  email           String         @unique
+  password        String
+  ratingSum       Int            @default(0)
+  ratingCount     Int            @default(0)
+  createdAt       DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime       @updatedAt @db.Timestamptz(3)
+  createdTasks    Task[]         @relation("TaskCreator")
+  assignedTasks   Task[]         @relation("TaskAssignee")
+  reviewsGiven    Review[]       @relation("Reviewer")
+  reviewsReceived Review[]       @relation("Reviewee")
+  notifications   Notification[]
+}
+
+model Task {
+  id             String         @id @db.VarChar(24)
+  title          String
+  description    String
+  reward         Float
+  pickupLocation String
+  dropLocation   String
+  createdById    String         @db.VarChar(24)
+  assignedToId   String?        @db.VarChar(24)
+  status         TaskStatus     @default(open)
+  submittedAt    DateTime?      @db.Timestamptz(3)
+  deadline       DateTime?      @db.Timestamptz(3)
+  cancelReason   String?
+  createdAt      DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime       @updatedAt @db.Timestamptz(3)
+  createdBy      User           @relation("TaskCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  assignedTo     User?          @relation("TaskAssignee", fields: [assignedToId], references: [id], onDelete: Restrict)
+  reviews        Review[]
+  notifications  Notification[]
+
+  @@index([status, createdAt(sort: Desc)])
+  @@index([status, deadline])
+  @@index([createdById, createdAt(sort: Desc)])
+  @@index([assignedToId, createdAt(sort: Desc)])
+}
+
+model Review {
+  id         String   @id @db.VarChar(24)
+  taskId     String   @db.VarChar(24)
+  reviewerId String   @db.VarChar(24)
+  revieweeId String   @db.VarChar(24)
+  rating     Int
+  comment    String?
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @db.Timestamptz(3)
+  task       Task     @relation(fields: [taskId], references: [id], onDelete: Restrict)
+  reviewer   User     @relation("Reviewer", fields: [reviewerId], references: [id], onDelete: Restrict)
+  reviewee   User     @relation("Reviewee", fields: [revieweeId], references: [id], onDelete: Restrict)
+
+  @@unique([taskId, reviewerId])
+  @@index([revieweeId, createdAt(sort: Desc)])
+}
+
+model Notification {
+  id          String           @id @db.VarChar(24)
+  recipientId String           @db.VarChar(24)
+  type        NotificationType @default(general)
+  message     String
+  taskId      String?          @db.VarChar(24)
+  read        Boolean          @default(false)
+  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime         @updatedAt @db.Timestamptz(3)
+  recipient   User             @relation(fields: [recipientId], references: [id], onDelete: Restrict)
+  task        Task?            @relation(fields: [taskId], references: [id], onDelete: Restrict)
+
+  @@index([recipientId])
+  @@index([read])
+  @@index([createdAt])
+  @@index([recipientId, read, createdAt(sort: Desc)])
+}
+
+model AiAgentUsage {
+  id        String   @id
+  count     Int
+  expiresAt DateTime @db.Timestamptz(3)
+
+  @@index([expiresAt])
+}

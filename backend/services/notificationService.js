@@ -1,4 +1,5 @@
-import Notification from "../models/Notification.js";
+import { db } from "../config/db.js";
+import { newId, notificationResponse } from "../utils/records.js";
 import { logger } from "../utils/logger.js";
 
 const createAndEmitNotification = async ({
@@ -15,13 +16,7 @@ const createAndEmitNotification = async ({
     let notification;
 
     try {
-        notification = await Notification.create({
-            recipient,
-            type,
-            message,
-            task,
-            read: false
-        });
+        notification = await db.notification.create({ data: { id: newId(), recipientId: recipient, type, message, taskId: task } });
     } catch (error) {
         // Notification failures must not fail an already-committed task mutation.
         logger.error("Failed to create notification", {
@@ -34,7 +29,7 @@ const createAndEmitNotification = async ({
     if (io) {
         try {
             io.to(`user:${recipient.toString()}`).emit("notification:new", {
-                ...notification.toObject(),
+                ...notificationResponse(notification),
                 createdAt: notification.createdAt.toISOString ? notification.createdAt.toISOString() : notification.createdAt
             });
         } catch (error) {

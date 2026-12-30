@@ -3,6 +3,7 @@ import secrets
 import logging
 from contextlib import asynccontextmanager
 
+import httpx
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException
 from google.genai.errors import APIError
@@ -67,6 +68,15 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
 
 
+def provider_status(error: Exception) -> int | None:
+    cause = error
+    while cause is not None:
+        if isinstance(cause, APIError):
+            return cause.code
+        cause = cause.__cause__
+    return None
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
@@ -86,8 +96,13 @@ def chat(request: ChatRequest):
     except RuntimeError as exc:
         logger.error("RAG service failure: %s", exc)
         raise HTTPException(status_code=500, detail="The CampusGigs knowledge service is unavailable.") from exc
-    except Exception as exc:  # pragma: no cover - defensive path
-        logger.exception("LLM request failed: %s", type(exc).__name__)
+    except Exception as exc:
+        status = provider_status(exc)
+        if status == 429:
+            raise HTTPException(status_code=429, detail="The AI service is busy. Try again shortly.") from exc
+        if status == 504 or isinstance(exc, httpx.TimeoutException):
+            raise HTTPException(status_code=504, detail="The AI provider did not respond in time.") from exc
+        logger.error("LLM request failed: %s", type(exc).__name__)
         raise HTTPException(status_code=502, detail="The AI provider could not process the request.") from exc
 
 
@@ -104,10 +119,7 @@ def agent(request: AgentRequest):
     except TaskSearchUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
-        cause = exc
-        while cause is not None:
-            if isinstance(cause, APIError) and cause.code == 429:
-                raise HTTPException(status_code=429, detail="The AI service is busy. Try again shortly.") from exc
-            cause = cause.__cause__
+        if provider_status(exc) == 429:
+            raise HTTPException(status_code=429, detail="The AI service is busy. Try again shortly.") from exc
         logger.error("CampusGigs agent failed: %s", type(exc).__name__)
         raise HTTPException(status_code=502, detail="The CampusGigs agent could not complete the request.") from exc

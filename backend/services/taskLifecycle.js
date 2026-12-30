@@ -1,5 +1,4 @@
-import mongoose from "mongoose";
-import Task from "../models/Task.js";
+import { db } from "../config/db.js";
 import { createAndEmitNotification } from "./notificationService.js";
 import { logger } from "../utils/logger.js";
 
@@ -14,12 +13,10 @@ const autoConfirmStaleTasks = async ({ io } = {}) => {
     let staleTasks;
 
     try {
-        staleTasks = await Task.find({
-            status: "submitted",
-            submittedAt: mongoose.trusted({ $lte: cutoff })
-        })
-            .select("_id")
-            .limit(SWEEP_LIMIT);
+        staleTasks = await db.task.findMany({
+            where: { status: "submitted", submittedAt: { lte: cutoff } },
+            select: { id: true }, take: SWEEP_LIMIT
+        });
     } catch (error) {
         logger.error("Failed to query stale submitted tasks", {
             name: error.name,
@@ -30,30 +27,25 @@ const autoConfirmStaleTasks = async ({ io } = {}) => {
 
     for (const staleTask of staleTasks) {
         try {
-            const confirmedTask = await Task.findOneAndUpdate(
-                {
-                    _id: staleTask._id,
-                    status: "submitted",
-                    submittedAt: mongoose.trusted({ $lte: cutoff })
-                },
-                { status: "completed" },
-                { returnDocument: "after" }
-            );
+            const [confirmedTask] = await db.task.updateManyAndReturn({
+                where: { id: staleTask.id, status: "submitted", submittedAt: { lte: cutoff } },
+                data: { status: "completed" }
+            });
 
-            if (!confirmedTask || !confirmedTask.assignedTo) {
+            if (!confirmedTask || !confirmedTask.assignedToId) {
                 continue;
             }
 
             await createAndEmitNotification({
-                recipient: confirmedTask.assignedTo,
+                recipient: confirmedTask.assignedToId,
                 type: "task_completed",
                 message: `The task "${confirmedTask.title}" was auto-completed after 72 hours without poster confirmation.`,
-                task: confirmedTask._id,
+                task: confirmedTask.id,
                 io
             });
         } catch (error) {
             logger.error("Failed to auto-confirm a submitted task", {
-                task: staleTask._id.toString(),
+                task: staleTask.id,
                 name: error.name,
                 message: error.message
             });

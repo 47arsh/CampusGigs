@@ -1,9 +1,8 @@
 import "./config/loadEnv.js";
 import http from "node:http";
-import mongoose from "mongoose";
 import { Server } from "socket.io";
 import app from "./app.js";
-import connectDB from "./config/db.js";
+import connectDB, { db } from "./config/db.js";
 import { env } from "./config/env.js";
 import { authenticateSocket, disconnectWhenTokenExpires } from "./middleware/socketAuth.js";
 import { logger } from "./utils/logger.js";
@@ -56,7 +55,7 @@ const shutdown = async (signal) => {
 
     try {
         await new Promise((resolve) => io.close(resolve));
-        await mongoose.disconnect();
+        await db.$disconnect();
         clearTimeout(forceExit);
         logger.info("Shutdown complete");
         process.exit(0);
@@ -69,4 +68,7 @@ const shutdown = async (signal) => {
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 
-startServer();
+startServer().catch((error) => {
+    logger.error("Failed to start API", { name: error.name });
+    process.exit(1);
+});

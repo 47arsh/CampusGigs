@@ -6,7 +6,7 @@ describe("auth rate limiting", () => {
     let testServer;
 
     before(async () => {
-        await connectTestDb("campusgigs_test_ratelimit");
+        await connectTestDb();
         testServer = await startTestServer();
     });
 
