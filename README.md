@@ -270,6 +270,19 @@ CampusGigs/
 
 ---
 
+## Docker Compose
+
+Copy the root `.env.example` to `.env`. Set `POSTGRES_PASSWORD` and use the same password in `DATABASE_URL`, with PostgreSQL's Compose hostname `postgres`. Generate a random `JWT_SECRET` of at least 32 characters and a random `AI_SERVICE_TOKEN`. Set `GEMINI_API_KEY` to enable AI calls.
+
+```bash
+docker compose up --build --wait
+docker compose run --rm ai python rag/ingest.py
+```
+
+Open [http://localhost:5173](http://localhost:5173). Express listens on loopback port 3000. PostgreSQL and FastAPI are reachable on the Compose network. Prisma migrations run after PostgreSQL becomes ready and before the backend starts. The health checks verify local service readiness. Run ingestion once for a fresh Chroma volume and again after updating the knowledge files.
+
+PostgreSQL and Chroma each use a named volume. `docker compose down` retains both for the next startup. If you change the published ports, update the public browser URLs and `CORS_ORIGINS` in `.env`, then rebuild the frontend image. The Vite URLs are public build arguments. Keep the root `.env` local.
+
 ## Local Development
 
 Prerequisites: Node.js 20+ (22 LTS recommended), Python 3.10, and a local PostgreSQL instance.

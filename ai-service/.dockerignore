@@ -1,0 +1,11 @@
+**
+!requirements.txt
+!main.py
+!knowledge/
+!knowledge/**/*.md
+!rag/
+!rag/**/*.py
+!services/
+!services/**/*.py
+**/.env*
+**/.git*

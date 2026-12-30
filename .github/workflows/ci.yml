@@ -79,3 +79,16 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+
+  docker:
+    name: Docker images
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_PASSWORD: ci-build-placeholder
+      DATABASE_URL: postgresql://campusgigs:ci-build-placeholder@postgres:5432/campusgigs
+      JWT_SECRET: ci-build-placeholder-at-least-32-characters
+      AI_SERVICE_TOKEN: ci-build-placeholder
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose config --quiet
+      - run: docker compose build backend ai frontend
