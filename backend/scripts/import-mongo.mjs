@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import mongoose from "mongoose";
+import { MongoClient } from "mongodb";
 import { PrismaClient } from "@prisma/client";
 
 const args = process.argv.slice(2);
@@ -18,7 +18,7 @@ function localUrl(value, protocols, databasePattern) {
 const source = localUrl(process.env.MIGRATION_MONGO_URI, ["mongodb:"], /^\/campusgigs_migration_[a-z0-9_]+$/);
 const destination = localUrl(process.env.DATABASE_URL, ["postgresql:", "postgres:"], /^\/campusgigs_migration_[a-z0-9_]+$/);
 const postgres = new PrismaClient({ datasourceUrl: destination });
-const mongo = new mongoose.mongo.MongoClient(source, { serverSelectionTimeoutMS: 5000 });
+const mongo = new MongoClient(source, { serverSelectionTimeoutMS: 5000 });
 
 function pick(document, fields) {
     return Object.fromEntries(fields.map((field) => [field, document[field]]));

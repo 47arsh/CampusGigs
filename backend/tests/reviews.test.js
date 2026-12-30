@@ -1,10 +1,7 @@
+import { Notification, Task, User } from "./helpers/fixtures.js";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import jwt from "jsonwebtoken";
-import Notification from "../models/Notification.js";
-import Review from "../models/Review.js";
-import Task from "../models/Task.js";
-import User from "../models/User.js";
 import {
     connectTestDb,
     disconnectTestDb,
@@ -27,7 +24,7 @@ describe("task reviews", () => {
     );
 
     before(async () => {
-        await connectTestDb("campusgigs_test_reviews");
+        await connectTestDb();
         testServer = await startTestServer();
 
         [creator, worker, outsider] = await User.create([
@@ -59,11 +56,6 @@ describe("task reviews", () => {
     });
 
     after(async () => {
-        const taskIds = [completedTask._id, openTask._id];
-        await Review.deleteMany({ task: { $in: taskIds } });
-        await Notification.deleteMany({ task: { $in: taskIds } });
-        await Task.deleteMany({ _id: { $in: taskIds } });
-        await User.deleteMany({ _id: { $in: [creator._id, worker._id, outsider._id] } });
         await testServer?.close();
         await disconnectTestDb();
     });
@@ -238,5 +230,27 @@ describe("task reviews", () => {
         assert.equal(task.createdBy.ratingCount, 1);
         assert.equal(task.createdBy.ratingSum, 5);
         assert.equal(task.createdBy.email, undefined);
+    });
+
+    it("increments the rating once when duplicate reviews arrive concurrently", async () => {
+        const task = await Task.create({
+            title: "Concurrent review fixture",
+            description: "A completed task with two concurrent review requests.",
+            reward: 25,
+            pickupLocation: "Library",
+            dropLocation: "Hall",
+            createdBy: creator._id,
+            assignedTo: worker._id,
+            status: "completed"
+        });
+        const review = () => jsonRequest(testServer.baseUrl, `/api/tasks/${task._id}/reviews`, {
+            method: "POST",
+            token: tokenFor(worker),
+            body: JSON.stringify({ rating: 3 })
+        });
+        const results = await Promise.all([review(), review()]);
+        assert.deepEqual(results.map(({ status }) => status).sort(), [201, 409]);
+        const profile = await jsonRequest(testServer.baseUrl, `/api/users/${creator._id}/profile`);
+        assert.deepEqual(profile.body.profile.rating, { average: 4, count: 2 });
     });
 });

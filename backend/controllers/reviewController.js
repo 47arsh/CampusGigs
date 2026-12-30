@@ -1,6 +1,5 @@
-import Review from "../models/Review.js";
-import Task from "../models/Task.js";
-import User from "../models/User.js";
+import { db } from "../config/db.js";
+import { newId, reviewResponse } from "../utils/records.js";
 import { createAndEmitNotification } from "../services/notificationService.js";
 import { autoConfirmStaleTasks } from "../services/taskLifecycle.js";
 
@@ -12,7 +11,7 @@ const createReview = async (req, res, next) => {
         const reviewerId = req.user.userId;
         const { rating, comment } = req.body;
 
-        const task = await Task.findById(taskId).select("createdBy assignedTo status");
+        const task = await db.task.findUnique({ where: { id: taskId } });
 
         if (!task) {
             return res.status(404).json({
@@ -26,8 +25,8 @@ const createReview = async (req, res, next) => {
             });
         }
 
-        const creatorId = task.createdBy.toString();
-        const assigneeId = task.assignedTo ? task.assignedTo.toString() : null;
+        const creatorId = task.createdById;
+        const assigneeId = task.assignedToId;
 
         let revieweeId = null;
 
@@ -43,52 +42,31 @@ const createReview = async (req, res, next) => {
             });
         }
 
-        const existingReview = await Review.findOne({
-            task: task._id,
-            reviewer: reviewerId
-        });
-
-        if (existingReview) {
-            return res.status(409).json({
-                message: "You already reviewed this task"
+        const review = await db.$transaction(async (tx) => {
+            const created = await tx.review.create({ data: {
+                id: newId(), taskId, reviewerId, revieweeId, rating, comment: comment || undefined
+            } });
+            await tx.user.update({
+                where: { id: revieweeId },
+                data: { ratingSum: { increment: rating }, ratingCount: { increment: 1 } }
             });
-        }
-
-        const review = await Review.create({
-            task: task._id,
-            reviewer: reviewerId,
-            reviewee: revieweeId,
-            rating,
-            comment: comment || undefined
+            return created;
         });
-
-        const updatedReviewee = await User.updateOne(
-            { _id: revieweeId },
-            { $inc: { ratingSum: rating, ratingCount: 1 } }
-        );
-
-        if (updatedReviewee.matchedCount === 0) {
-            await Review.deleteOne({ _id: review._id });
-            return res.status(404).json({
-                message: "Reviewee not found"
-            });
-        }
-
-        const reviewer = await User.findById(reviewerId).select("name");
+        const reviewer = await db.user.findUnique({ where: { id: reviewerId }, select: { name: true } });
         await createAndEmitNotification({
             recipient: revieweeId,
             type: "review_received",
             message: `${reviewer?.name || "A student"} left you a ${rating}-star review.`,
-            task: task._id,
+            task: task.id,
             io: req.app.get("io")
         });
 
         res.status(201).json({
             message: "Review submitted successfully",
-            review
+            review: reviewResponse(review)
         });
     } catch (error) {
-        if (error.code === 11000) {
+        if (error.code === "P2002") {
             return res.status(409).json({
                 message: "You already reviewed this task"
             });

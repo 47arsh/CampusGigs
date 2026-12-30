@@ -25,7 +25,6 @@ describe("AI agent proxy", () => {
     let upstreamHandler;
     let helpers;
     let server;
-    let usage;
     let calls;
     const userPrefix = randomBytes(6).toString("hex");
 
@@ -52,8 +51,7 @@ describe("AI agent proxy", () => {
         process.env.AI_AGENT_DAILY_LIMIT = "3";
         process.env.TRUST_PROXY = "1";
         helpers = await import("./helpers/testApp.js");
-        ({ default: usage } = await import("../models/AiAgentUsage.js"));
-        await helpers.connectTestDb("campusgigs_test_ai_proxy");
+        await helpers.connectTestDb();
         server = await helpers.startTestServer();
     });
 
@@ -64,13 +62,7 @@ describe("AI agent proxy", () => {
             upstream.closeAllConnections();
             await once(upstream, "close");
         }
-        try {
-            if (usage?.db.readyState === 1) {
-                await usage.deleteMany({ _id: new RegExp(`^${userPrefix}`) });
-            }
-        } finally {
-            await helpers?.disconnectTestDb();
-        }
+        await helpers?.disconnectTestDb();
     });
 
     const send = async (

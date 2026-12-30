@@ -1,9 +1,7 @@
+import { Notification, Task, User } from "./helpers/fixtures.js";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import jwt from "jsonwebtoken";
-import Notification from "../models/Notification.js";
-import Task from "../models/Task.js";
-import User from "../models/User.js";
 import {
     connectTestDb,
     disconnectTestDb,
@@ -17,12 +15,11 @@ describe("task lifecycle notifications", () => {
     let creator;
     let worker;
     let task;
-    let cleanupTaskIds = [];
 
     const tokenFor = (user) => jwt.sign({ userId: user._id.toString() }, process.env.JWT_SECRET);
 
     before(async () => {
-        await connectTestDb("campusgigs_test_lifecycle");
+        await connectTestDb();
         testServer = await startTestServer();
 
         [creator, worker] = await User.create([
@@ -41,20 +38,10 @@ describe("task lifecycle notifications", () => {
     });
 
     after(async () => {
-        if (task) {
-            cleanupTaskIds.push(task._id);
-        }
-        await Notification.deleteMany({ task: { $in: cleanupTaskIds } });
-        await Task.deleteMany({ _id: { $in: cleanupTaskIds } });
-        await User.deleteMany({ _id: { $in: [creator._id, worker._id] } });
         await testServer?.close();
         await disconnectTestDb();
     });
 
-    const trackTask = (createdTask) => {
-        cleanupTaskIds.push(createdTask._id);
-        return createdTask;
-    };
 
     it("notifies the poster when a worker accepts the task", async () => {
         const response = await jsonRequest(testServer.baseUrl, `/api/tasks/${task._id}/accept`, {
@@ -117,7 +104,7 @@ describe("task lifecycle notifications", () => {
     });
 
     it("only the assignee can submit and only the poster can confirm", async () => {
-        const guardedTask = trackTask(await Task.create({
+        const guardedTask = await Task.create({
             title: "Guarded lifecycle task",
             description: "A task used to verify who may submit and confirm.",
             reward: 50,
@@ -126,7 +113,7 @@ describe("task lifecycle notifications", () => {
             createdBy: creator._id,
             status: "accepted",
             assignedTo: worker._id
-        }));
+        });
 
         const creatorSubmit = await jsonRequest(testServer.baseUrl, `/api/tasks/${guardedTask._id}/submit`, {
             method: "PATCH",
@@ -147,7 +134,7 @@ describe("task lifecycle notifications", () => {
     it("auto-completes stale submissions on read and leaves fresh ones alone", async () => {
         const staleCutoff = 73 * 60 * 60 * 1000;
 
-        const staleTask = trackTask(await Task.create({
+        const staleTask = await Task.create({
             title: "Stale submitted task",
             description: "A task used to verify lazy auto-confirmation.",
             reward: 50,
@@ -157,8 +144,8 @@ describe("task lifecycle notifications", () => {
             status: "submitted",
             assignedTo: worker._id,
             submittedAt: new Date(Date.now() - staleCutoff)
-        }));
-        const freshTask = trackTask(await Task.create({
+        });
+        const freshTask = await Task.create({
             title: "Fresh submitted task",
             description: "A task used to verify recent submissions stay pending.",
             reward: 50,
@@ -168,7 +155,7 @@ describe("task lifecycle notifications", () => {
             status: "submitted",
             assignedTo: worker._id,
             submittedAt: new Date()
-        }));
+        });
 
         const staleDetail = await jsonRequest(testServer.baseUrl, `/api/tasks/${staleTask._id}`);
         assert.equal(staleDetail.status, 200);
@@ -196,23 +183,19 @@ describe("task lifecycle notifications", () => {
             createdBy: creator._id
         });
 
-        try {
-            const first = await jsonRequest(testServer.baseUrl, `/api/tasks/${cancelable._id}/cancel`, {
-                method: "PATCH",
-                token: tokenFor(creator)
-            });
-            assert.equal(first.status, 200);
-            assert.equal(first.body.task.status, "cancelled");
+        const first = await jsonRequest(testServer.baseUrl, `/api/tasks/${cancelable._id}/cancel`, {
+            method: "PATCH",
+            token: tokenFor(creator)
+        });
+        assert.equal(first.status, 200);
+        assert.equal(first.body.task.status, "cancelled");
 
-            const second = await jsonRequest(testServer.baseUrl, `/api/tasks/${cancelable._id}/cancel`, {
-                method: "PATCH",
-                token: tokenFor(creator)
-            });
-            assert.equal(second.status, 400);
-            assert.equal(second.body.message, "Task is already cancelled");
-        } finally {
-            await Task.deleteOne({ _id: cancelable._id });
-        }
+        const second = await jsonRequest(testServer.baseUrl, `/api/tasks/${cancelable._id}/cancel`, {
+            method: "PATCH",
+            token: tokenFor(creator)
+        });
+        assert.equal(second.status, 400);
+        assert.equal(second.body.message, "Task is already cancelled");
     });
 
     it("rejects cancellation attempts by non-posters", async () => {
@@ -225,17 +208,13 @@ describe("task lifecycle notifications", () => {
             createdBy: creator._id
         });
 
-        try {
-            const response = await jsonRequest(testServer.baseUrl, `/api/tasks/${cancelable._id}/cancel`, {
-                method: "PATCH",
-                token: tokenFor(worker)
-            });
-            assert.equal(response.status, 403);
+        const response = await jsonRequest(testServer.baseUrl, `/api/tasks/${cancelable._id}/cancel`, {
+            method: "PATCH",
+            token: tokenFor(worker)
+        });
+        assert.equal(response.status, 403);
 
-            const stored = await Task.findById(cancelable._id);
-            assert.equal(stored.status, "open");
-        } finally {
-            await Task.deleteOne({ _id: cancelable._id });
-        }
+        const stored = await Task.findById(cancelable._id);
+        assert.equal(stored.status, "open");
     });
 });

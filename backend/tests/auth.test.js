@@ -1,7 +1,6 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import jwt from "jsonwebtoken";
-import User from "../models/User.js";
 import {
     connectTestDb,
     disconnectTestDb,
@@ -15,7 +14,7 @@ describe("auth tokens", () => {
     let email;
 
     before(async () => {
-        await connectTestDb("campusgigs_test_auth");
+        await connectTestDb();
         testServer = await startTestServer();
 
         email = uniqueEmail("auth-user");
@@ -27,7 +26,6 @@ describe("auth tokens", () => {
     });
 
     after(async () => {
-        await User.deleteMany({ email });
         await testServer?.close();
         await disconnectTestDb();
     });

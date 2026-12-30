@@ -1,9 +1,7 @@
+import { Notification, Task, User } from "./helpers/fixtures.js";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import jwt from "jsonwebtoken";
-import Notification from "../models/Notification.js";
-import Task from "../models/Task.js";
-import User from "../models/User.js";
 import {
     connectTestDb,
     disconnectTestDb,
@@ -17,7 +15,6 @@ describe("task editing, cancellation and deadlines", () => {
     let creator;
     let other;
     let worker;
-    let taskIds = [];
 
     const tokenFor = (user) => jwt.sign({ userId: user._id.toString() }, process.env.JWT_SECRET);
 
@@ -31,12 +28,11 @@ describe("task editing, cancellation and deadlines", () => {
             createdBy: creator._id,
             ...overrides
         });
-        taskIds.push(task._id);
         return task;
     };
 
     before(async () => {
-        await connectTestDb("campusgigs_test_editing");
+        await connectTestDb();
         testServer = await startTestServer();
 
         [creator, other, worker] = await User.create([
@@ -47,9 +43,6 @@ describe("task editing, cancellation and deadlines", () => {
     });
 
     after(async () => {
-        await Notification.deleteMany({ task: { $in: taskIds } });
-        await Task.deleteMany({ _id: { $in: taskIds } });
-        await User.deleteMany({ _id: { $in: [creator._id, other._id, worker._id] } });
         await testServer?.close();
         await disconnectTestDb();
     });

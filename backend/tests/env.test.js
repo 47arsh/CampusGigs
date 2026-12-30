@@ -4,7 +4,7 @@ import "./helpers/testApp.js";
 import { buildEnv } from "../config/env.js";
 
 const base = {
-    MONGO_URI: "mongodb://127.0.0.1:27017/campusgigs_test_env",
+    DATABASE_URL: "postgresql://127.0.0.1:55432/campusgigs_test_env",
     JWT_SECRET: "a".repeat(32),
     CORS_ORIGINS: "http://localhost:5173"
 };

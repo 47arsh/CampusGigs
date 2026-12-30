@@ -27,7 +27,7 @@ const authMiddleware = (req, res, next) => {
             });
         }
 
-        req.user = decoded;
+        req.user = { ...decoded, userId: decoded.userId.toLowerCase() };
 
         next();
 

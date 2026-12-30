@@ -1,10 +1,7 @@
+import { Task, User } from "./helpers/fixtures.js";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import jwt from "jsonwebtoken";
-import mongoose from "mongoose";
-import Notification from "../models/Notification.js";
-import Task from "../models/Task.js";
-import User from "../models/User.js";
 import {
     connectTestDb,
     disconnectTestDb,
@@ -13,26 +10,15 @@ import {
     uniqueEmail
 } from "./helpers/testApp.js";
 
-// Exercise production query semantics: operators must be explicitly trusted.
-mongoose.set("sanitizeFilter", true);
 
 let server;
-let testTaskId;
-let testUserIds = [];
 
 before(async () => {
-    await connectTestDb("campusgigs_test_accept");
+    await connectTestDb();
     server = await startTestServer();
 });
 
 after(async () => {
-    if (testTaskId) {
-        await Notification.deleteMany({ task: testTaskId });
-        await Task.deleteOne({ _id: testTaskId });
-    }
-    if (testUserIds.length) {
-        await User.deleteMany({ _id: mongoose.trusted({ $in: testUserIds }) });
-    }
     if (server) {
         await server.close();
     }
@@ -57,7 +43,6 @@ test("only one of two concurrent users can accept the same open task", async () 
             password: "test-password-hash"
         }
     ]);
-    testUserIds = [creator._id, userA._id, userB._id];
 
     const task = await Task.create({
         title: "Concurrent acceptance test",
@@ -68,7 +53,6 @@ test("only one of two concurrent users can accept the same open task", async () 
         createdBy: creator._id,
         status: "open"
     });
-    testTaskId = task._id;
 
     const endpoint = `/api/tasks/${task._id}/accept`;
     const tokenFor = (user) => jwt.sign(
